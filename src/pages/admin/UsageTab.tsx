@@ -1,4 +1,4 @@
-import { FileSpreadsheet, ImageIcon, MapPin } from 'lucide-react'
+import { ArrowLeftRight, FileSpreadsheet, ImageIcon, MapPin } from 'lucide-react'
 import { useState } from 'react'
 import { BOOKING_STATUS_LABEL, BookingStatusBadge } from '../../components/StatusBadge'
 import { TripDetails } from '../../components/TripDetails'
@@ -12,7 +12,8 @@ import { carService } from '../../services/carService'
 import { userService } from '../../services/userService'
 import type { Booking, Car, FuelMethod, User } from '../../types'
 import { useBranchScope } from './branchScope'
-import { SavingsInsights } from './SavingsInsights'
+import { ChangeCarModal } from './ChangeCarModal'
+import { overdueMs } from '../../services/overdueRules'
 import { ExportPreviewModal, MobileCard, MobileMeta, Table, Td } from './shared'
 
 /** วันเวลาเต็มสำหรับไฟล์ส่งออก เช่น 26/11/2569 15:00 */
@@ -20,17 +21,17 @@ const fmtExport = (v: string) => new Date(v).toLocaleString('th-TH', { day: '2-d
 
 const FUEL_LABEL: Record<FuelMethod, string> = { none: 'ไม่ได้เติม', company_card: 'บัตรบริษัท', reimburse: 'สำรองจ่าย' }
 
-/** ทริปนี้มีการแจ้งปัญหา/รอยหรือไม่ */
+/** รายการนี้มีการแจ้งปัญหา/รอยหรือไม่ */
 const hasIssue = (b: Booking) => !!(b.startIssue || b.endIssue)
 
 const IssueTag = () => <span className="inline-flex items-center gap-1.5 text-[12px] font-medium whitespace-nowrap text-amber-700"><span className="size-1.5 rounded-full bg-amber-500" />แจ้งปัญหา/รอย</span>
 
-/** จำนวนจุดตำแหน่ง / รูปถ่าย ที่บันทึกในทริป */
+/** จำนวนจุดตำแหน่ง / รูปถ่าย ที่บันทึกในรายการ */
 const pointCount = (b: Booking) => [b.pickupPin, b.startGps, b.destination, b.endGps].filter(Boolean).length
 const photoCount = (b: Booking) =>
   [b.startOdometerPhoto, b.endOdometerPhoto, b.fuelSlip].filter(Boolean).length + (b.startPhotos?.length ?? 0) + (b.endPhotos?.length ?? 0) + (b.startIssue?.photos.length ?? 0) + (b.endIssue?.photos.length ?? 0)
 
-/** ตัวนับตำแหน่ง/รูป (บอกว่าทริปนี้มีหลักฐานอะไรบ้าง) */
+/** ตัวนับตำแหน่ง/รูป (บอกว่ารายการนี้มีหลักฐานอะไรบ้าง) */
 function TripCounts({ b }: { b: Booking }) {
   const pts = pointCount(b), pics = photoCount(b)
   if (!pts && !pics) return null
@@ -42,7 +43,7 @@ function TripCounts({ b }: { b: Booking }) {
   )
 }
 
-/** ระยะทางของทริป (กม.) ถ้ามีเลขไมล์ครบ */
+/** ระยะทางของรายการ (กม.) ถ้ามีเลขไมล์ครบ */
 const distanceOf = (b: Booking) => (b.startMileage != null && b.endMileage != null ? Math.max(0, b.endMileage - b.startMileage) : null)
 
 /** บันทึกการใช้รถ (Car Usage Log) + ส่งออก Excel */
@@ -55,6 +56,8 @@ export function UsageTab() {
   const [status, setStatus] = useState<'all' | Booking['status']>('all')
   const [exportOpen, setExportOpen] = useState(false)
   const [detail, setDetail] = useState<Booking | null>(null)
+  // เปลี่ยนรถได้เฉพาะการจองที่ยังไม่เริ่มใช้รถ (เลขไมล์/รูปของรายการที่เริ่มแล้วผูกกับรถคันเดิม)
+  const [changing, setChanging] = useState<Booking | null>(null)
 
   const { data, loading } = useQuery(async () => {
     const [bookings, cars, users] = await Promise.all([bookingService.list(), carService.list(), userService.list()])
@@ -85,7 +88,7 @@ export function UsageTab() {
   const done = rows.filter((b) => b.status === 'completed').length
 
   const exportFilename = `fleetgo-usage-${all ? '' : `${current?.code ?? ''}-`}${from}_${to}.csv`
-  const exportHeaders = ['เลขที่จอง', 'สถานะ', 'ทะเบียนรถ', 'ยี่ห้อ/รุ่น', 'ผู้ขับขี่', 'อีเมลผู้ขับ', 'แผนก', 'ผู้จอง', 'วัตถุประสงค์', 'ผู้โดยสาร', 'ปลายทาง', 'เวลาจอง (เริ่ม)', 'เวลาจอง (สิ้นสุด)', 'เริ่มใช้จริง', 'คืนรถจริง', 'ระยะเวลาใช้จริง', 'ไมล์เริ่ม', 'ไมล์คืน', 'ระยะทาง (กม.)', 'การเติมน้ำมัน', 'ค่าน้ำมัน (บาท)', 'จุดจอดตอนคืน', 'จุดเก็บกุญแจ', 'ขยายเวลา (ครั้ง)', 'รูปเลขไมล์ (เริ่ม)', 'รูปเลขไมล์ (คืน)', 'ปัญหา/รอย ตอนเริ่ม', 'ปัญหา/รอย ตอนคืน', 'จำนวนรูปปัญหา']
+  const exportHeaders = ['เลขที่จอง', 'สถานะ', 'ทะเบียนรถ', 'ยี่ห้อ/รุ่น', 'ผู้ขับขี่', 'อีเมลผู้ขับ', 'แผนก', 'ผู้จอง', 'วัตถุประสงค์', 'ผู้โดยสาร', 'ปลายทาง', 'เวลาจอง (เริ่ม)', 'เวลาจอง (สิ้นสุด)', 'เริ่มใช้จริง', 'คืนรถจริง', 'ระยะเวลาใช้จริง', 'เกินกำหนดคืน (นาที)', 'ไมล์เริ่ม', 'ไมล์คืน', 'ระยะทาง (กม.)', 'การเติมน้ำมัน', 'ค่าน้ำมัน (บาท)', 'จุดจอดตอนคืน', 'จุดเก็บกุญแจ', 'ขยายเวลา (ครั้ง)', 'รูปเลขไมล์ (เริ่ม)', 'รูปเลขไมล์ (คืน)', 'ปัญหา/รอย ตอนเริ่ม', 'ปัญหา/รอย ตอนคืน', 'จำนวนรูปปัญหา']
   const exportRows = rows.map((b) => {
     const car = carOf(b.carId)
     const driver = userOf(b.driverId)
@@ -106,6 +109,7 @@ export function UsageTab() {
       b.actualStart ? fmtExport(b.actualStart) : '',
       b.actualEnd ? fmtExport(b.actualEnd) : '',
       b.actualStart && b.actualEnd ? fmtDuration(new Date(b.actualEnd).getTime() - new Date(b.actualStart).getTime()) : '',
+      Math.floor(overdueMs(b) / 60_000) || '',
       b.startMileage ?? '',
       b.endMileage ?? '',
       distanceOf(b) ?? '',
@@ -130,13 +134,11 @@ export function UsageTab() {
   return (
     <div>
       <div className="mb-6 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-line md:mb-8 md:grid-cols-4">
-        <Stat label="ทริปในช่วงที่เลือก" value={rows.length} />
+        <Stat label="รายการในช่วงที่เลือก" value={rows.length} />
         <Stat label="คืนรถแล้ว" value={done} tone="accent" />
         <Stat label="ระยะทางรวม" value={fmtKm(totalKm)} />
         <Stat label="ค่าน้ำมันรวม" value={fmtBaht(totalFuel)} />
       </div>
-
-      <SavingsInsights from={from} to={to} />
 
       {/* ตัวกรอง + ส่งออก */}
       <div className="mb-4 flex items-center justify-between gap-3">
@@ -198,9 +200,16 @@ export function UsageTab() {
                   ['น้ำมัน', b.fuelMethod ? `${FUEL_LABEL[b.fuelMethod]}${b.fuelAmount ? ` · ${fmtBaht(b.fuelAmount)}` : ''}` : '—'],
                 ]}
               />
-              <Button size="sm" variant="secondary" block className="mt-4" onClick={() => setDetail(b)}>
-                ดูรายละเอียด · ตำแหน่ง · รูป
-              </Button>
+              <div className="mt-4 flex gap-2">
+                <Button size="sm" variant="secondary" block onClick={() => setDetail(b)}>
+                  ดูรายละเอียด · ตำแหน่ง · รูป
+                </Button>
+                {b.status === 'upcoming' && (
+                  <Button size="sm" variant="secondary" icon={ArrowLeftRight} onClick={() => setChanging(b)} className="shrink-0">
+                    เปลี่ยนรถ
+                  </Button>
+                )}
+              </div>
             </MobileCard>
           )
         })}
@@ -224,7 +233,14 @@ export function UsageTab() {
               <Td className="whitespace-nowrap">{b.fuelMethod ? <>{FUEL_LABEL[b.fuelMethod]}{b.fuelAmount ? <span className="block text-xs text-muted">{fmtBaht(b.fuelAmount)}</span> : null}</> : '—'}</Td>
               <Td className="whitespace-nowrap"><BookingStatusBadge status={b.status} /></Td>
               <Td className="w-px pl-2 text-right whitespace-nowrap">
-                <Button size="sm" variant="secondary" onClick={() => setDetail(b)}>รายละเอียด</Button>
+                <div className="flex items-center justify-end gap-1.5">
+                  {b.status === 'upcoming' && (
+                    <Button size="sm" variant="secondary" icon={ArrowLeftRight} onClick={() => setChanging(b)}>
+                      เปลี่ยนรถ
+                    </Button>
+                  )}
+                  <Button size="sm" variant="secondary" onClick={() => setDetail(b)}>รายละเอียด</Button>
+                </div>
               </Td>
             </tr>
           )
@@ -233,6 +249,7 @@ export function UsageTab() {
       <Modal open={!!detail} onClose={() => setDetail(null)} title="รายละเอียดการใช้รถ" size="lg">
         {detail && <UsageDetail booking={detail} car={carOf(detail.carId)} driver={userOf(detail.driverId)} usedTime={usedTime(detail)} />}
       </Modal>
+      {changing && <ChangeCarModal booking={changing} cars={cars} onClose={() => setChanging(null)} />}
       <ExportPreviewModal
         open={exportOpen}
         onClose={() => setExportOpen(false)}
@@ -245,7 +262,7 @@ export function UsageTab() {
   )
 }
 
-/** รายละเอียดการใช้รถ 1 ทริป (ในหน้าต่าง) */
+/** รายละเอียดการใช้รถ 1 รายการ (ในหน้าต่าง) */
 function UsageDetail({ booking: b, car, driver, usedTime }: { booking: Booking; car?: Car; driver?: User; usedTime: string }) {
   const km = distanceOf(b)
   const meta = [car ? `${car.brand} ${car.model}` : '', km != null ? fmtKm(km) : '', b.fuelMethod ? `น้ำมัน ${FUEL_LABEL[b.fuelMethod]}${b.fuelAmount ? ` ${fmtBaht(b.fuelAmount)}` : ''}` : ''].filter(Boolean).join(' · ')

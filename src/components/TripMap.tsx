@@ -10,7 +10,7 @@ export interface TripMapPoint {
   color: string
 }
 
-/** แผนที่แสดงตำแหน่งของทริป (ดูอย่างเดียว) — ซูมให้เห็นทุกหมุด */
+/** แผนที่แสดงตำแหน่งของรายการ (ดูอย่างเดียว) — ซูมให้เห็นทุกหมุด */
 export default function TripMap({ points, height = 220 }: { points: TripMapPoint[]; height?: number }) {
   const ref = useRef<HTMLDivElement>(null)
   // สร้างแผนที่ใหม่เฉพาะเมื่อหมุดเปลี่ยนจริง (ไม่ใช่ทุกครั้งที่ render)

@@ -7,13 +7,13 @@ import { AttachmentThumb, AttachmentViewer } from './Attachments'
 import { LazyTripMap } from './LazyMap'
 
 /** สีหมุดแต่ละจุด (ใช้ทั้งบนแผนที่และรายการ) */
-const COLORS = { pickup: '#0EA5E9', start: '#059669', destination: '#E0A800', end: '#003D7C' }
+export const COLORS = { pickup: '#0EA5E9', start: '#059669', destination: '#E0A800', end: '#003D7C' }
 
 const sameSpot = (a?: GeoPoint | null, b?: GeoPoint | null) => !!a && !!b && Math.abs(a.lat - b.lat) < 0.0002 && Math.abs(a.lng - b.lng) < 0.0002
-const coords = (p: GeoPoint) => `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}`
-const mapsUrl = (p: GeoPoint) => `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}`
+export const coords = (p: GeoPoint) => `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}`
+export const mapsUrl = (p: GeoPoint) => `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}`
 
-interface Spot {
+export interface Spot {
   key: keyof typeof COLORS
   label: string
   point: GeoPoint
@@ -21,8 +21,8 @@ interface Spot {
   note?: string
 }
 
-/** จุดต่าง ๆ ของทริป เรียงตามลำดับเวลา — ข้ามจุดขึ้นรถถ้าเป็นที่เดียวกับจุดเริ่มใช้รถ */
-function tripSpots(b: Booking): Spot[] {
+/** จุดต่าง ๆ ของรายการ เรียงตามลำดับเวลา — ข้ามจุดขึ้นรถถ้าเป็นที่เดียวกับจุดเริ่มใช้รถ */
+export function tripSpots(b: Booking): Spot[] {
   const out: Spot[] = []
   if (b.pickupPin && !sameSpot(b.pickupPin, b.startGps)) out.push({ key: 'pickup', label: 'จุดขึ้นรถ (ปักหมุดตอนจอง)', point: b.pickupPin })
   if (b.startGps) out.push({ key: 'start', label: 'จุดเริ่มใช้รถ (GPS)', point: b.startGps, time: b.actualStart })
@@ -43,7 +43,7 @@ function Section({ icon: Icon, title, children, empty }: { icon: typeof MapPin; 
   )
 }
 
-function Photo({ attachment, label }: { attachment: Attachment; label: string }) {
+export function Photo({ attachment, label }: { attachment: Attachment; label: string }) {
   return (
     <figure className="min-w-0">
       <AttachmentViewer attachment={attachment} title={label} className="block w-full">
@@ -54,7 +54,7 @@ function Photo({ attachment, label }: { attachment: Attachment; label: string })
   )
 }
 
-function IssueCard({ issue, when, time }: { issue: TripIssue; when: string; time?: string }) {
+export function IssueCard({ issue, when, time }: { issue: TripIssue; when: string; time?: string }) {
   return (
     <div className="rounded-xl border border-amber-300 bg-amber-50/60 p-4">
       <p className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-sm font-semibold text-amber-900">
@@ -77,7 +77,7 @@ function IssueCard({ issue, when, time }: { issue: TripIssue; when: string; time
 
 /**
  * รายละเอียดการใช้รถ: ตำแหน่ง (จุดขึ้นรถ / เริ่ม / ปลายทาง / คืนรถ) + แผนที่, ปัญหาที่แจ้งพร้อมรูป และรูปถ่าย
- * ใช้ทั้งหน้าสรุปทริปของผู้ใช้ และหน้าบันทึกการใช้รถของแอดมิน
+ * ใช้ทั้งหน้าสรุปรายการของผู้ใช้ และหน้าบันทึกการใช้รถของแอดมิน
  */
 export function TripDetails({ booking: b, className }: { booking: Booking; className?: string }) {
   const spots = tripSpots(b)
@@ -94,7 +94,7 @@ export function TripDetails({ booking: b, className }: { booking: Booking; class
 
   return (
     <div className={cn('space-y-6', className)}>
-      <Section icon={MapPin} title="ตำแหน่ง" empty="ไม่ได้บันทึกตำแหน่งในทริปนี้">
+      <Section icon={MapPin} title="ตำแหน่ง" empty="ไม่ได้บันทึกตำแหน่งในรายการนี้">
         {spots.length > 0 && (
           <div className="space-y-3">
             <LazyTripMap points={spots.map((s) => ({ point: s.point, label: s.label, color: COLORS[s.key] }))} />
@@ -120,7 +120,7 @@ export function TripDetails({ booking: b, className }: { booking: Booking; class
         )}
       </Section>
 
-      <Section icon={AlertTriangle} title="แจ้งปัญหา / รอยบนรถ" empty="ไม่มีการแจ้งปัญหาในทริปนี้">
+      <Section icon={AlertTriangle} title="แจ้งปัญหา / รอยบนรถ" empty="ไม่มีการแจ้งปัญหาในรายการนี้">
         {issues.length > 0 && (
           <div className="space-y-3">
             {issues.map(([when, issue, time]) => (
@@ -130,7 +130,7 @@ export function TripDetails({ booking: b, className }: { booking: Booking; class
         )}
       </Section>
 
-      <Section icon={ImageIcon} title="รูปถ่าย" empty="ไม่มีรูปถ่ายในทริปนี้">
+      <Section icon={ImageIcon} title="รูปถ่าย" empty="ไม่มีรูปถ่ายในรายการนี้">
         {photos.length > 0 && (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
             {photos.map(([p, label]) => (

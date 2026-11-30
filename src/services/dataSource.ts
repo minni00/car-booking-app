@@ -1,5 +1,5 @@
 import { config } from '../config'
-import { createSeed, LEGACY_BRANCH_IDS, SEED_CAR_BRANCH, SEED_TRIP_DETAILS, SEED_CAR_PHOTOS, seedBranches, stockPhoto, type Seed } from '../data/mockData'
+import { createSeed, DEMO_ADMIN_ID, DEMO_STAFF_ID, DEMO_STAFF_USER, overdueDemoBookings, LEGACY_BRANCH_IDS, SEED_CAR_BRANCH, SEED_TRIP_DETAILS, SEED_CAR_PHOTOS, seedBranches, stockPhoto, type Seed } from '../data/mockData'
 import { emitChange } from './events'
 
 /**
@@ -31,10 +31,12 @@ const MIGRATION_KEY = 'fleetgo.migrations'
  * Migration ของข้อมูลทดลองที่บันทึกในเครื่องอยู่แล้ว (ไม่ต้องรีเซ็ตข้อมูล)
  * - branches-v1: เพิ่มตารางสาขา และกำหนดสาขาให้รถชุดเริ่มต้น (รถที่เพิ่มเองยังไม่ระบุสาขา)
  * - branches-v2: เปลี่ยนเป็นสาขาจริงขององค์กร 7 สาขา ลบสาขาตัวอย่างเดิม และย้ายรถของสาขาที่ลบไปตามค่าเริ่มต้น
- * - trip-details-v1: เติมตำแหน่ง/รูป/การแจ้งปัญหาให้ทริปตัวอย่างที่คืนรถแล้ว (เฉพาะทริปที่ยังไม่มีข้อมูลตำแหน่ง)
+ * - trip-details-v1: เติมตำแหน่ง/รูป/การแจ้งปัญหาให้รายการตัวอย่างที่คืนรถแล้ว (เฉพาะรายการที่ยังไม่มีข้อมูลตำแหน่ง)
+ * - overdue-demo-v1: เพิ่มตัวอย่างรถเกินกำหนดคืน + คิวถัดไป (ถ้ารถคันนั้นไม่มีรายการค้างอยู่)
+ * - roles-v1: แบ่งสิทธิ์ 3 ระดับ — แอดมินตัวอย่างเดิม (วรรณา) เป็นผู้ดูแล และเพิ่มแอดมินตัวอย่าง (ปิยะ)
  * - car-photos-v1: ใส่รูปรถตัวอย่างให้รถชุดเริ่มต้นที่ยังไม่มีรูป และปรับสีให้ตรงรูป (ถ้ายังเป็นค่าเดิม)
  */
-const MIGRATIONS = ['car-photos-v1', 'no-buffer-v1', 'branches-v1', 'branches-v2', 'trip-details-v1']
+const MIGRATIONS = ['car-photos-v1', 'no-buffer-v1', 'branches-v1', 'branches-v2', 'trip-details-v1', 'overdue-demo-v1', 'roles-v1']
 
 function migrationsDone(): string[] {
   try {
@@ -95,6 +97,25 @@ function migrate(db: Seed): boolean {
       if (extra && b.status === 'completed' && !b.startGps && !b.endGps) Object.assign(b, extra)
     }
     done.push('trip-details-v1')
+    changed = true
+  }
+  if (!done.includes('overdue-demo-v1')) {
+    const demo = overdueDemoBookings(new Date())
+    const busy = db.bookings.some((b) => b.carId === 'car-06' && ['in_progress', 'overdue', 'upcoming'].includes(b.status))
+    if (!busy && db.cars.some((c) => c.id === 'car-06')) for (const b of demo) if (!db.bookings.some((x) => x.id === b.id)) db.bookings.push(b)
+    done.push('overdue-demo-v1')
+    changed = true
+  }
+  if (!done.includes('roles-v1')) {
+    const owner = db.users.find((u) => u.id === DEMO_ADMIN_ID)
+    if (owner && owner.role === 'admin') owner.role = 'system_admin'
+    // ต้องมีผู้ดูแลอย่างน้อย 1 คน — ถ้าไม่มีบัญชีตัวอย่าง ให้แอดมินคนแรกเป็นผู้ดูแล
+    if (!db.users.some((u) => u.role === 'system_admin')) {
+      const first = db.users.find((u) => u.role === 'admin')
+      if (first) first.role = 'system_admin'
+    }
+    if (!db.users.some((u) => u.id === DEMO_STAFF_ID || u.email === 'piya@fleetgo.co.th')) db.users.push(DEMO_STAFF_USER(new Date().toISOString()))
+    done.push('roles-v1')
     changed = true
   }
   if (changed) localStorage.setItem(MIGRATION_KEY, JSON.stringify(done))
@@ -238,7 +259,7 @@ function createHttpDataSource(baseUrl: string): DataSource {
 export const db: DataSource =
   config.dataSource === 'api' ? createHttpDataSource(config.apiBaseUrl) : createLocalDataSource()
 
-/** รีเซ็ตข้อมูลทดลอง (เฉพาะโหมด mock) — ลบรถ การจอง ทริป ใบสั่ง ผู้ใช้ และไฟล์แนบ แล้วสร้างชุดเริ่มต้นใหม่ */
+/** รีเซ็ตข้อมูลทดลอง (เฉพาะโหมด mock) — ลบรถ การจอง รายการใช้รถ ใบสั่ง ผู้ใช้ และไฟล์แนบ แล้วสร้างชุดเริ่มต้นใหม่ */
 export function resetMockData(): void {
   localStorage.removeItem(STORAGE_KEY)
   localStorage.removeItem(MIGRATION_KEY)

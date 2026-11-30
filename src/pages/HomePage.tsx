@@ -13,13 +13,14 @@ import { Link } from '../router'
 import { bookingService } from '../services/bookingService'
 import { branchService } from '../services/branchService'
 import { carName, carService } from '../services/carService'
+import { isInUse } from '../services/overdueRules'
 import { settingsService } from '../services/settingsService'
 import { userService } from '../services/userService'
 import type { Booking, Car } from '../types'
 
 /**
  * หน้าแรก (Mobile-first)
- * ลำดับตามความถี่ใช้งาน: ทริปถัดไป → จองรถ → รถว่างวันนี้ → คิวถัดไป
+ * ลำดับตามความถี่ใช้งาน: รายการถัดไป → จองรถ → รถว่างวันนี้ → คิวถัดไป
  * ปุ่มหลักทั้งหมดอยู่ครึ่งล่างของจอ ใช้นิ้วโป้งกดได้ด้วยมือเดียว
  */
 export function HomePage() {
@@ -34,12 +35,14 @@ export function HomePage() {
       branchService.list(),
     ])
     const all = await bookingService.list()
-    const next = all.find((b) => b.status === 'in_progress') ?? all.find((b) => b.status === 'upcoming')
+    // รายการถัดไป: เฉพาะรายการที่ผู้ใช้จองเอง
+    const next = mine.find((b) => isInUse(b)) ?? mine.find((b) => b.status === 'upcoming')
     const now = Date.now()
-    const inUseIds = new Set(all.filter((b) => b.status === 'in_progress' || (b.status === 'upcoming' && new Date(b.start).getTime() <= now && new Date(b.end).getTime() > now)).map((b) => b.carId))
+    const inUseIds = new Set(all.filter((b) => isInUse(b) || (b.status === 'upcoming' && new Date(b.start).getTime() <= now && new Date(b.end).getTime() > now)).map((b) => b.carId))
     const span = settings.dayEndHour - settings.dayStartHour
+    const overdueIds = new Set(all.filter((b) => b.status === 'overdue').map((b) => b.carId))
     const availability = await Promise.all(
-      cars.filter((c) => c.status === 'available').map(async (car) => ({ car, hours: freeHours(today, settings.dayStartHour, settings.dayEndHour, await bookingService.busyBlocks(car.id, today)) })),
+      cars.filter((c) => c.status === 'available' && !overdueIds.has(c.id)).map(async (car) => ({ car, hours: freeHours(today, settings.dayStartHour, settings.dayEndHour, await bookingService.busyBlocks(car.id, today)) })),
     )
     availability.sort((a, b) => b.hours - a.hours)
     return { cars, next, mine, users, inUseIds, availability, span, today: new Date(), branches }
@@ -60,9 +63,9 @@ export function HomePage() {
   const firstName = user.name.split(' ')[0]
 
   return (
-    <div className="lg:grid lg:grid-cols-12 lg:gap-12">
+    <div className="lg:grid lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] lg:gap-12 xl:gap-16">
       {/* คอลัมน์หลัก */}
-      <div className="lg:col-span-7">
+      <div className="min-w-0">
         <header>
           <p className="text-[13px] text-muted">{today.toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'long' })}</p>
           <h1 className="mt-0.5 text-[26px] leading-tight font-semibold tracking-[-0.02em] md:text-[34px]">สวัสดี {firstName}</h1>
@@ -96,9 +99,9 @@ export function HomePage() {
           </Link>
         </p>
 
-        {/* ทริปถัดไป */}
+        {/* รายการถัดไป */}
         <section className="mt-7">
-          <SectionHead title={next?.status === 'in_progress' ? 'รายการใช้รถปัจจุบัน' : 'ทริปถัดไป'} />
+          <SectionHead title={next && isInUse(next) ? 'รายการใช้รถปัจจุบัน' : 'รายการถัดไป'} />
           {next && nextCar ? (
             <BoardingPass booking={next} car={nextCar} driver={users.find((u) => u.id === next.driverId)} currentUserId={user.id} />
           ) : (
@@ -107,7 +110,7 @@ export function HomePage() {
                 <CalendarPlus className="size-5" strokeWidth={1.75} />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block font-semibold">ยังไม่มีทริป</span>
+                <span className="block font-semibold">ยังไม่มีรายการ</span>
                 <span className="block text-[13px] text-muted">แตะเพื่อดูรถว่างและจองล่วงหน้า</span>
               </span>
               <ChevronRight className="size-5 text-muted" />
@@ -139,7 +142,7 @@ export function HomePage() {
       </div>
 
       {/* คอลัมน์ขวา (iPad แนวนอน / คอมพิวเตอร์): รายการรถว่างแนวตั้ง */}
-      <aside className="hidden lg:col-span-5 lg:block">
+      <aside className="hidden min-w-0 lg:block">
         <div className="sticky top-24">
           <SectionHead title="รถว่างวันนี้" action={{ to: '/fleet', label: 'ดูทั้งหมด' }} />
           <ul className="divide-y divide-line">

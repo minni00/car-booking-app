@@ -1,6 +1,6 @@
 import { config } from '../config'
-import { DEMO_ADMIN_ID, DEMO_USER_ID } from '../data/mockData'
-import type { Session, User } from '../types'
+import { DEMO_ADMIN_ID, DEMO_STAFF_ID, DEMO_USER_ID } from '../data/mockData'
+import type { Role, Session, User } from '../types'
 import { db, setTokenProvider } from './dataSource'
 import { deviceService } from './deviceService'
 import { userService } from './userService'
@@ -105,12 +105,14 @@ export const authService = {
     return { user, session, provisioned: created }
   },
 
-  /** ปุ่มทดลอง: สลับล็อกอินเป็นพนักงาน / แอดมิน */
-  async loginDemo(role: 'user' | 'admin'): Promise<LoginResult> {
-    const id = role === 'admin' ? DEMO_ADMIN_ID : DEMO_USER_ID
-    let user = await db.get('users', id)
-    if (!user) throw new Error('ไม่พบบัญชีทดลอง กรุณารีเซ็ตข้อมูลทดลอง')
-    user = await db.update('users', id, { lastLoginAt: new Date().toISOString() })
+  /** ปุ่มทดลอง: สลับล็อกอินเป็นพนักงาน / แอดมิน / ผู้ดูแล */
+  async loginDemo(role: Role): Promise<LoginResult> {
+    // ใช้บัญชีตัวอย่างประจำสิทธิ์ก่อน — ถ้าบัญชีนั้นถูกสลับสิทธิ์ไปแล้ว ใช้บัญชีอื่นที่มีสิทธิ์นั้นอยู่จริง
+    const preferred = role === 'system_admin' ? DEMO_ADMIN_ID : role === 'admin' ? DEMO_STAFF_ID : DEMO_USER_ID
+    const users = await db.list('users')
+    const found = users.find((u) => u.id === preferred && u.role === role) ?? users.find((u) => u.role === role)
+    if (!found) throw new Error('ไม่พบบัญชีทดลองของสิทธิ์นี้ กรุณารีเซ็ตข้อมูลทดลอง')
+    const user = await db.update('users', found.id, { lastLoginAt: new Date().toISOString() })
     const session = await startSession(user, 'demo')
     return { user, session, provisioned: false }
   },

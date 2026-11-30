@@ -12,6 +12,7 @@ import { Link } from '../router'
 import { bookingService } from '../services/bookingService'
 import { branchService } from '../services/branchService'
 import { carName, carService } from '../services/carService'
+import { fmtOverdue, isInUse, overdueMs } from '../services/overdueRules'
 import { settingsService } from '../services/settingsService'
 import type { Car } from '../types'
 
@@ -25,7 +26,7 @@ export function FleetPage() {
     const now = Date.now()
     const current = new Map(
       bookings
-        .filter((b) => b.status === 'in_progress' || (b.status === 'upcoming' && new Date(b.start).getTime() <= now && new Date(b.end).getTime() > now))
+        .filter((b) => isInUse(b) || (b.status === 'upcoming' && new Date(b.start).getTime() <= now && new Date(b.end).getTime() > now))
         .map((b) => [b.carId, b] as const),
     )
     return { cars, current, branches, serviceIntervalKm: settings.serviceIntervalKm }
@@ -52,24 +53,70 @@ export function FleetPage() {
     <div>
       <PageHeader title="เลือกรถ" subtitle="แตะรถเพื่อดูตารางว่างรายชั่วโมงและจอง" />
 
-      <div className="mb-5 flex flex-col gap-2.5 border-b border-line pb-5 sm:mb-6 sm:gap-3 sm:pb-6 lg:flex-row lg:items-center lg:justify-between">
-        <BranchSelect branches={data.branches} value={branchId} onChange={setBranchId} className="w-full lg:order-2 lg:w-72" />
+      {/* มือถือ / iPad: ตัวกรองแถวบน */}
+      <div className="mb-5 flex flex-col gap-2.5 border-b border-line pb-5 sm:mb-6 sm:gap-3 sm:pb-6 md:grid md:grid-cols-2 lg:hidden">
+        <BranchSelect branches={data.branches} value={branchId} onChange={setBranchId} className="w-full" />
         <Segmented
           value={filter}
           onChange={setFilter}
-          className="w-full lg:order-1 lg:w-auto"
+          className="w-full md:order-3 md:col-span-2"
           options={[
             { value: 'all', label: <>ทั้งหมด <span className="num ml-1 text-muted">{counts.all}</span></> },
             { value: 'available', label: <>ว่าง <span className="num ml-1 text-muted">{counts.available}</span></> },
             { value: 'maintenance', label: <>ซ่อมบำรุง <span className="num ml-1 text-muted">{counts.maintenance}</span></> },
           ]}
         />
-        <div className="relative lg:order-3 lg:w-64">
+        <div className="relative">
           <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" strokeWidth={1.75} />
           <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ทะเบียน หรือรุ่นรถ" className="pl-9" />
         </div>
       </div>
 
+      {/* คอมพิวเตอร์: ตัวกรองด้านซ้าย (ติดตามเมื่อเลื่อน) + รายการรถด้านขวา */}
+      <div className="lg:grid lg:grid-cols-[264px_minmax(0,1fr)] lg:items-start lg:gap-10 xl:gap-12">
+      <aside className="sticky top-24 hidden space-y-6 lg:block" aria-label="ตัวกรองรถ">
+        <div>
+          <p className="mb-2 text-[12px] font-medium tracking-wide text-muted">สาขา</p>
+          <BranchSelect branches={data.branches} value={branchId} onChange={setBranchId} className="w-full" />
+        </div>
+        <div>
+          <p className="mb-2 text-[12px] font-medium tracking-wide text-muted">ค้นหา</p>
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" strokeWidth={1.75} />
+            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ทะเบียน หรือรุ่นรถ" className="pl-9" />
+          </div>
+        </div>
+        <div>
+          <p className="mb-2 text-[12px] font-medium tracking-wide text-muted">สถานะ</p>
+          <div className="flex flex-col gap-0.5">
+            {([['all', 'ทั้งหมด', counts.all], ['available', 'ว่าง พร้อมจอง', counts.available], ['maintenance', 'ซ่อมบำรุง', counts.maintenance]] as const).map(([v, label, n]) => (
+              <button
+                key={v}
+                type="button"
+                onClick={() => setFilter(v)}
+                aria-pressed={filter === v}
+                className={cn('flex h-10 items-center justify-between rounded-xl px-3 text-[14px] transition-colors', filter === v ? 'bg-brand-soft font-semibold text-brand' : 'text-ink/75 hover:bg-paper hover:text-ink')}
+              >
+                {label}
+                <span className="num text-[13px] text-muted">{n}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="border-t border-line pt-5">
+          <p className="mb-2.5 text-[12px] font-medium tracking-wide text-muted">สีสถานะ เช็กระยะ / พ.ร.บ. / ประกัน</p>
+          <ul className="space-y-1.5 text-[13px] text-ink/80">
+            <li className="flex items-center gap-2"><span className="size-2 rounded-full bg-emerald-500" />ปกติ</li>
+            <li className="flex items-center gap-2"><span className="size-2 rounded-full bg-amber-500" />ใกล้ครบ (≤1,000 กม. / 30 วัน)</li>
+            <li className="flex items-center gap-2"><span className="size-2 rounded-full bg-red-500" />เลยกำหนด / หมดอายุ</li>
+          </ul>
+        </div>
+      </aside>
+
+      <div className="min-w-0">
+      <p className="mb-4 hidden text-[14px] text-muted lg:block">
+        พบ <b className="num font-semibold text-ink">{cars.length}</b> คัน{allBranches ? ' · ทุกสาขา' : ` · ${branchName(branchId) ?? ''}`}
+      </p>
       {cars.length === 0 ? (
         branchCars.length === 0 ? (
           <EmptyState title="สาขานี้ยังไม่มีรถให้จอง" description="เลือกสาขาอื่น หรือเลือก “ทุกสาขา” เพื่อดูรถทั้งหมด" />
@@ -77,7 +124,7 @@ export function FleetPage() {
           <EmptyState title="ไม่พบรถตามเงื่อนไข" description="ลองเปลี่ยนตัวกรองหรือคำค้นหา" />
         )
       ) : (
-        <div className="grid grid-cols-1 gap-x-5 gap-y-5 sm:grid-cols-2 sm:gap-y-8 lg:grid-cols-3 xl:grid-cols-4">
+        <div className="grid grid-cols-1 gap-x-5 gap-y-5 sm:grid-cols-2 sm:gap-y-8 lg:gap-x-6 xl:grid-cols-3">
           {cars.map((car) => {
             const cur = data.current.get(car.id)
             const bookable = car.status === 'available'
@@ -98,7 +145,7 @@ export function FleetPage() {
                 <div className="mt-2 px-0.5">
                   <div className="flex items-center justify-between gap-3">
                     <p className="truncate text-[16px] font-semibold">{carName(car)}</p>
-                    <CarStatusBadge car={car} inUse={!!cur} />
+                    <CarStatusBadge car={car} inUse={!!cur} overdue={cur?.status === 'overdue'} />
                   </div>
                   <p className="num mt-0.5 text-[13px] text-muted">
                     {car.mileage.toLocaleString('th-TH')} กม. · {car.fuel} · {car.seats} ที่นั่ง
@@ -106,7 +153,7 @@ export function FleetPage() {
                   <div className="mt-1 flex items-center justify-between gap-3 text-[13px]">
                     <span className="flex min-w-0 items-center gap-1 text-muted">
                       <MapPin className="size-3.5 shrink-0" strokeWidth={1.75} />
-                      <span className="truncate">{bookable && cur ? `ใช้งานถึง ${fmtTime(cur.end)} น.` : allBranches && branchName(car.branchId) ? `${branchName(car.branchId)} · ${car.parkingSpot}` : car.parkingSpot}</span>
+                      <span className="truncate">{bookable && cur?.status === 'overdue' ? <span className="font-medium text-red-600">เกินกำหนดคืน {fmtOverdue(overdueMs(cur))}</span> : bookable && cur ? `ใช้งานถึง ${fmtTime(cur.end)} น.` : allBranches && branchName(car.branchId) ? `${branchName(car.branchId)} · ${car.parkingSpot}` : car.parkingSpot}</span>
                     </span>
                     {bookable ? (
                       <span className="flex shrink-0 items-center gap-1 font-semibold text-brand">
@@ -132,6 +179,8 @@ export function FleetPage() {
           })}
         </div>
       )}
+      </div>
+      </div>
     </div>
   )
 }

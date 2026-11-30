@@ -13,13 +13,14 @@ import { TestDataReset } from '../components/AppDownload'
 import { EmailInbox } from '../components/EmailInbox'
 import { deviceService } from '../services/deviceService'
 import { maintenanceService } from '../services/maintenanceService'
+import { ROLE_LABEL } from '../services/roles'
 import { settingsService } from '../services/settingsService'
 import { ticketService } from '../services/ticketService'
 import type { Device } from '../types'
 
 export function ProfilePage() {
   const user = useCurrentUser()
-  const { session, isAdmin, logout } = useAuth()
+  const { session, isAdmin, isSystemAdmin, logout } = useAuth()
   const toast = useToast()
   const [revokeTarget, setRevokeTarget] = useState<Device | null>(null)
   const [busy, setBusy] = useState(false)
@@ -72,7 +73,7 @@ export function ProfilePage() {
             <h1 className="text-[28px] leading-tight font-semibold tracking-[-0.025em] md:text-[40px]">{user.name}</h1>
             <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
               <span>{user.email}</span>
-              {isAdmin ? <Badge tone="blue">Fleet Admin</Badge> : <Badge>พนักงาน</Badge>}
+              {isAdmin ? <Badge tone="blue">{ROLE_LABEL[user.role]}</Badge> : <Badge>พนักงาน</Badge>}
             </p>
           </div>
         </div>
@@ -101,7 +102,7 @@ export function ProfilePage() {
                 <QuickLink to="/admin?tab=tickets" label="ใบสั่ง & Export Excel" count={data?.adminStats?.pendingTickets} countLabel="รอแจ้ง" />
                 <QuickLink to="/admin?tab=users" label="รายชื่อ & สิทธิ์แอดมิน" />
                 <QuickLink to="/admin?tab=maintenance" label="ซ่อมบำรุง & พ.ร.บ." count={data?.adminStats?.alerts} countLabel="เตือน" />
-                <QuickLink to="/admin?tab=settings" label="ตั้งค่า Buffer / กติกา" />
+                {isSystemAdmin && <QuickLink to="/admin?tab=settings" label="ตั้งค่า Buffer / กติกา" />}
               </nav>
             </section>
           )}

@@ -1,10 +1,9 @@
-import { lazy, Suspense, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, type ReactNode } from 'react'
 import { AppShell } from './components/AppShell'
 import { ToastProvider } from './components/Toast'
 import { UpdatePrompt } from './components/UpdatePrompt'
 import { Card, LinkButton, Loading } from './components/ui'
 import { AuthProvider, useAuth } from './context/AuthContext'
-import { BookingConfirmedPage } from './pages/BookingConfirmedPage'
 import { BookingPage } from './pages/BookingPage'
 import { FleetPage } from './pages/FleetPage'
 import { HomePage } from './pages/HomePage'
@@ -14,6 +13,7 @@ import { PrivacyPage } from './pages/PrivacyPage'
 import { ProfilePage } from './pages/ProfilePage'
 import { TripPage } from './pages/TripPage'
 import { matchPath, useLocation } from './router'
+import { bookingService } from './services/bookingService'
 
 const AdminPage = lazy(() => import('./pages/admin/AdminPage'))
 
@@ -24,7 +24,8 @@ const ROUTES: Route[] = [
   { path: '/fleet', render: () => <FleetPage /> },
   { path: '/book/:carId', render: (p) => <BookingPage carId={p.carId} /> },
   { path: '/bookings', render: () => <MyBookingsPage /> },
-  { path: '/bookings/:id/confirmed', render: (p) => <BookingConfirmedPage bookingId={p.id} /> },
+  // ลิงก์เดิมของหน้ายืนยันการจอง → หน้ารายละเอียดการใช้รถ
+  { path: '/bookings/:id/confirmed', render: (p) => <TripPage key={p.id} bookingId={p.id} /> },
   { path: '/trip/:id', render: (p) => <TripPage key={p.id} bookingId={p.id} /> },
   { path: '/profile', render: () => <ProfilePage /> },
   { path: '/privacy', render: () => <PrivacyPage /> },
@@ -55,6 +56,25 @@ function Routes() {
   )
 }
 
+/**
+ * ตรวจเวลาคืนรถทุก 1 นาทีระหว่างเปิดแอป (เสริม Scheduled Task ฝั่งเซิร์ฟเวอร์)
+ * ตรวจเฉพาะตอนหน้าจอเปิดอยู่ — ถ้าไม่มีอะไรเปลี่ยน จะไม่บันทึก/ไม่ส่งแจ้งเตือนซ้ำ
+ */
+function OverdueWatcher() {
+  useEffect(() => {
+    const tick = () => {
+      if (document.visibilityState === 'visible') void bookingService.sweep().catch(() => undefined)
+    }
+    const t = setInterval(tick, 60_000)
+    document.addEventListener('visibilitychange', tick)
+    return () => {
+      clearInterval(t)
+      document.removeEventListener('visibilitychange', tick)
+    }
+  }, [])
+  return null
+}
+
 function Gate() {
   const { user, ready } = useAuth()
   const { pathname } = useLocation()
@@ -63,6 +83,7 @@ function Gate() {
   if (!user) return pathname === '/privacy' ? <PrivacyPage standalone /> : <LoginPage />
   return (
     <AppShell>
+      <OverdueWatcher />
       <Routes />
     </AppShell>
   )

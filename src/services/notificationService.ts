@@ -3,6 +3,8 @@ import { fmtDateShort, fmtTime } from '../lib/date'
 import type { Booking, Car, User } from '../types'
 import { db, getAuthToken, newId } from './dataSource'
 import { emitChange } from './events'
+import { isStaffRole } from './roles'
+import { noticeContent, type TripNotice } from './overdueRules'
 
 /**
  * แจ้งเตือนทางอีเมล
@@ -11,7 +13,7 @@ import { emitChange } from './events'
  * การส่งไม่สำเร็จจะไม่ทำให้การจอง/ขยายเวลาล้มเหลว
  */
 
-export type EmailKind = 'booking_confirmed' | 'extension_approved'
+export type EmailKind = 'booking_confirmed' | 'extension_approved' | 'trip_alert' | 'car_changed'
 
 export interface EmailMessage {
   id: string
@@ -153,6 +155,41 @@ export const notificationService = {
       bookingId: b.id,
     })
     return deliver({ kind: 'extension_approved', bookingId: b.id, ...r, subject: `[FleetGo MCS] อนุมัติขยายเวลาคืนรถ ${car?.plate ?? ''} ถึง ${fmtTime(b.end)} น.`, html, text })
+  },
+
+  /** แจ้งเตือนเรื่องเวลาคืนรถ: ใกล้ถึงเวลาคืน / เกินกำหนด / เตือนซ้ำ / แจ้งคิวถัดไปว่ารถยังไม่ถูกคืน */
+  async tripAlert(n: TripNotice, b: Booking, related?: Booking): Promise<EmailMessage | null> {
+    const [{ car, booker, driver }, users, overDriver] = await Promise.all([context(b), db.list('users'), related ? db.get('users', related.driverId) : Promise.resolve(undefined)])
+    const c = noticeContent(n, { booking: b, related, carLabel: carLabel(car), driverName: driver?.name ?? booker?.name ?? '', overdueDriverName: overDriver?.name })
+    const base = recipients(booker, driver)
+    const admins = c.audience === 'driver' ? [] : users.filter((u) => isStaffRole(u.role) && u.email).map((u) => u.email)
+    const to = base?.to ?? []
+    const cc = [...new Set([...(base?.cc ?? []), ...admins])].filter((e) => !to.includes(e))
+    if (!to.length && !cc.length) return null
+    const { html, text } = render({ heading: c.heading, intro: c.intro, rows: c.rows, note: c.note, bookingId: b.id })
+    return deliver({ kind: 'trip_alert', bookingId: b.id, to: to.length ? to : cc, cc: to.length ? cc : [], subject: c.subject, html, text })
+  },
+
+  /** แอดมินเปลี่ยนรถให้การจอง → แจ้งผู้จอง/ผู้ขับขี่ */
+  async carChanged(b: Booking, previousCarId: string): Promise<EmailMessage | null> {
+    const [{ car, booker, driver }, prev] = await Promise.all([context(b), db.get('cars', previousCarId)])
+    const r = recipients(booker, driver)
+    if (!r) return null
+    const { html, text } = render({
+      heading: 'เปลี่ยนรถสำหรับการจองของคุณ',
+      intro: `เรียน คุณ${booker?.name ?? ''} แอดมินได้เปลี่ยนรถให้การจองของคุณ เนื่องจากรถคันเดิมยังไม่ถูกคืนตามเวลา`,
+      rows: [
+        ['เลขที่จอง', b.id.toUpperCase()],
+        ['รถคันเดิม', carLabel(prev)],
+        ['รถคันใหม่', carLabel(car)],
+        ['วันเวลา', range(b)],
+        ['จุดจอดรถ', car?.parkingSpot ?? '-'],
+        ['จุดรับกุญแจ', car?.keyLocation ?? '-'],
+      ],
+      note: 'เวลาจองเดิมไม่เปลี่ยน กรุณารับรถคันใหม่ตามจุดจอดด้านบน',
+      bookingId: b.id,
+    })
+    return deliver({ kind: 'car_changed', bookingId: b.id, ...r, subject: `[FleetGo MCS] เปลี่ยนรถเป็น ${car?.plate ?? ''} · ${range(b)}`, html, text })
   },
 
   /** อีเมลที่ส่งถึงผู้ใช้ (ล่าสุดก่อน) */

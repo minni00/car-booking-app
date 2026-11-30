@@ -9,6 +9,7 @@ import { navigate } from '../../router'
 import { bookingService } from '../../services/bookingService'
 import { branchService, type BranchInput } from '../../services/branchService'
 import { carService } from '../../services/carService'
+import { isInUse } from '../../services/overdueRules'
 import type { Branch } from '../../types'
 import { useBranchScope } from './branchScope'
 import { DeleteButton, ExportPreviewModal, MobileCard, MobileMeta, Table, Td } from './shared'
@@ -35,7 +36,7 @@ export function BranchesTab() {
     return {
       cars: own.length,
       available: own.filter((c) => c.status === 'available').length,
-      upcoming: bookings.filter((b) => ids.has(b.carId) && (b.status === 'upcoming' || b.status === 'in_progress')).length,
+      upcoming: bookings.filter((b) => ids.has(b.carId) && (b.status === 'upcoming' || isInUse(b))).length,
     }
   }
   const unassigned = stats(null).cars

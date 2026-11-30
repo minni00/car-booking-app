@@ -49,3 +49,32 @@ DataSource (src/services/dataSource.ts)           ← จุดสลับจ�
 | `src/components` | UI กลาง, AppShell (Top Navbar / Bottom Tab Bar), แผนที่, ตารางว่าง, ไฟล์แนบ |
 | `src/services` | Service / Repository layer + DataSource |
 | `src/lib` | ฟังก์ชันวันที่, CSV (UTF-8 BOM), .ics, useQuery |
+
+## ตรวจการใช้รถเกินเวลา (Overdue)
+
+**สถานะ:** `upcoming → in_progress → overdue (อัตโนมัติเมื่อเลยเวลาคืน) → completed`
+ตรรกะอยู่ที่เดียว: `src/services/overdueRules.ts` (ไม่มี I/O) — ใช้ทั้งในแอปและ Scheduled Task
+
+| เหตุการณ์ | ระบบทำอะไร | ผู้รับแจ้ง |
+|---|---|---|
+| ก่อนถึงเวลาคืน X นาที (ตั้งค่าได้ ค่าเริ่มต้น 30) | แจ้งเตือน 1 ครั้งต่อเวลาคืน (ขยายเวลาแล้วเตือนใหม่) | ผู้จอง + ผู้ขับ |
+| เลยเวลาคืนและยังไม่คืนรถ | เปลี่ยนสถานะเป็น `overdue` + บันทึก `overdueSince` | ผู้จอง + ผู้ขับ + แอดมิน |
+| ยังไม่คืน | เตือนซ้ำทุก Y นาที (ค่าเริ่มต้น 30) สูงสุด 8 ครั้ง | ผู้จอง + ผู้ขับ + แอดมิน |
+| มีคิวถัดไปของรถคันเดียวกันภายใน 2 ชม. | แจ้ง 1 ครั้ง | ผู้จองคิวถัดไป + แอดมิน |
+| คืนรถ | `completed` + `actualEnd` + `overdueMinutes` | — |
+| ขยายเวลาสำเร็จระหว่างเกินกำหนด | กลับเป็น `in_progress` (ขยายไม่ได้ถ้าชนคิวที่ยืนยันแล้ว) | อีเมลอนุมัติเดิม |
+
+กันซ้ำด้วยตราประทับใน `booking.alerts` และอัปเดตแบบมีเงื่อนไข (`expectStatus`) — รันซ้ำกี่ครั้งก็ไม่เปลี่ยนสถานะ/ไม่ส่งซ้ำ
+เวลาในฐานข้อมูลเป็น ISO (UTC) · ข้อความแจ้งเตือนแสดงเวลา `Asia/Bangkok` เสมอ
+
+### Scheduled Task (ต้องตั้งค่าเมื่อมี API จริง)
+แอปตรวจให้ทุกครั้งที่มีคนเปิดแอป/ทุก 1 นาทีระหว่างเปิด แต่ต้องมีงานฝั่งเซิร์ฟเวอร์เพื่อให้ทำงานแม้ทุกคนปิดแอป:
+
+```bash
+npm run job:build                         # คอมไพล์ jobs/overdue-sweep.ts → jobs/dist
+API_BASE_URL=https://<api>/api API_TOKEN=<token> WEB_URL=https://<web> npm run job:overdue
+```
+ตั้งให้รันทุก 5 นาที เช่น Azure Functions (Timer trigger `0 */5 * * * *`, แพ็กเกจ Consumption — ฟรี 1 ล้านครั้ง/เดือน) เรียก `runOnce()` จาก `jobs/dist/jobs/overdue-sweep.js`
+
+API ต้องรองรับ: `GET /bookings`, `GET /bookings/{id}`, `PATCH /bookings/{id}` (แนะนำให้ตรวจ `?expectStatus=` ในธุรกรรมเดียว), `GET /users`, `GET /cars`, `GET /settings/global`, `POST /notifications/email`
+และฟิลด์ใหม่ในตาราง bookings: `status` ค่า `overdue`, `overdueSince`, `overdueMinutes`, `alerts` (JSON) · ตาราง settings: `returnReminderMinutes`, `overdueRepeatMinutes`

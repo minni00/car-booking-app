@@ -9,8 +9,8 @@ export interface TicketMatch {
 }
 
 /**
- * จับคู่ผู้ขับอัตโนมัติ: หาทริปของรถคันนั้นที่เวลาเกิดเหตุอยู่ระหว่าง actual_start – actual_end
- * (ทริปที่ยังไม่คืนรถ นับ actual_end = ตอนนี้)
+ * จับคู่ผู้ขับอัตโนมัติ: หารายการของรถคันนั้นที่เวลาเกิดเหตุอยู่ระหว่าง actual_start – actual_end
+ * (รายการที่ยังไม่คืนรถ นับ actual_end = ตอนนี้)
  */
 async function matchDriver(carId: string, occurredAt: string): Promise<TicketMatch> {
   const t = new Date(occurredAt).getTime()

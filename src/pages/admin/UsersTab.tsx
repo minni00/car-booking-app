@@ -2,17 +2,22 @@ import { FileSpreadsheet, Pencil, Search, UserPlus } from 'lucide-react'
 import { useState } from 'react'
 import { errorMessage, useToast } from '../../components/Toast'
 import { Badge, Button, ErrorText, Field, Input, Loading, Modal, Segmented, Select } from '../../components/ui'
-import { useCurrentUser } from '../../context/AuthContext'
+import { useAuth, useCurrentUser } from '../../context/AuthContext'
 import { fmtDateTime, toDateKey } from '../../lib/date'
 import { downloadCSV } from '../../lib/download'
 import { initials } from '../../lib/format'
 import { useQuery } from '../../lib/useQuery'
+import { ROLE_LABEL } from '../../services/roles'
 import { userService, type UserInput } from '../../services/userService'
 import type { Role, User } from '../../types'
 import { DeleteButton, ExportPreviewModal, MobileCard, MobileMeta, Table, Td, Toolbar } from './shared'
 
 export function UsersTab() {
   const me = useCurrentUser()
+  // แอดมินจัดการพนักงาน/แอดมินได้ (ตั้งเป็นแอดมินได้) — ผู้ดูแลเท่านั้นที่จัดการหรือตั้ง "ผู้ดูแล"
+  const { isSystemAdmin } = useAuth()
+  const canEdit = (u: User) => isSystemAdmin || u.role !== 'system_admin'
+  const roleOptions = (isSystemAdmin ? ROLE_CHOICES : ROLE_CHOICES.filter((o) => o.value !== 'system_admin'))
   const toast = useToast()
   const [q, setQ] = useState('')
   const [editing, setEditing] = useState<User | 'new' | null>(null)
@@ -22,7 +27,9 @@ export function UsersTab() {
   if (loading || !data) return <Loading />
 
   const term = q.trim().toLowerCase()
-  const users = data.filter((u) => !term || `${u.name} ${u.email} ${u.department}`.toLowerCase().includes(term))
+  // แอดมินทั่วไปไม่เห็นรายชื่อผู้ดูแล
+  const visible = isSystemAdmin ? data : data.filter((u) => u.role !== 'system_admin')
+  const users = visible.filter((u) => !term || `${u.name} ${u.email} ${u.department}`.toLowerCase().includes(term))
   const exportFilename = `fleetgo-users-${toDateKey()}.csv`
   const exportHeaders = ['รหัสผู้ใช้', 'ชื่อ-นามสกุล', 'อีเมล', 'แผนก', 'โทรศัพท์', 'สิทธิ์', 'Entra ID', 'สร้างบัญชี', 'ล็อกอินล่าสุด']
   const exportRows = users.map((u) => [
@@ -31,7 +38,7 @@ export function UsersTab() {
     u.email,
     u.department,
     u.phone,
-    u.role === 'admin' ? 'Fleet Admin' : 'พนักงาน',
+    ROLE_LABEL[u.role],
     u.entraOid ?? '',
     fmtDateTime(u.createdAt),
     u.lastLoginAt ? fmtDateTime(u.lastLoginAt) : '',
@@ -41,8 +48,8 @@ export function UsersTab() {
   const setRole = async (u: User, role: Role) => {
     if (u.role === role) return
     try {
-      await userService.setRole(u.id, role)
-      toast(`${u.name} → ${role === 'admin' ? 'Fleet Admin' : 'พนักงาน'}`)
+      await userService.setRole(u.id, role, me.id)
+      toast(`${u.name} → ${ROLE_LABEL[role]}`)
     } catch (err) {
       toast(errorMessage(err), 'error')
     }
@@ -65,7 +72,7 @@ export function UsersTab() {
         </div>
       </Toolbar>
       <p className="mb-3 text-sm text-muted">
-        พนักงานทั้งหมด {data.length} คน · Fleet Admin {data.filter((u) => u.role === 'admin').length} คน · พนักงานใหม่ที่ล็อกอิน Entra ครั้งแรกจะถูกเพิ่มอัตโนมัติด้วยสิทธิ์พนักงาน
+        ทั้งหมด {visible.length} คน · {isSystemAdmin && <>ผู้ดูแล {visible.filter((u) => u.role === 'system_admin').length} · </>}แอดมิน {visible.filter((u) => u.role === 'admin').length} · พนักงานใหม่ที่ล็อกอิน Entra ครั้งแรกจะเป็นสิทธิ์พนักงานเสมอ{isSystemAdmin ? '' : ' · ตั้งเป็นผู้ดูแลได้เฉพาะผู้ดูแล'}
       </p>
 
       <Table
@@ -91,17 +98,13 @@ export function UsersTab() {
                 ['ล็อกอินล่าสุด', u.lastLoginAt ? fmtDateTime(u.lastLoginAt) : 'ยังไม่เคย'],
               ]}
             />
-            <div className="mt-4 flex items-center justify-between gap-3 border-t border-line pt-3">
-              <Segmented
-                size="sm"
-                value={u.role}
-                onChange={(r) => void setRole(u, r)}
-                options={[
-                  { value: 'admin', label: 'Fleet Admin' },
-                  { value: 'user', label: 'พนักงาน' },
-                ]}
-              />
-              <div className="flex items-center gap-1"><Button size="sm" variant="secondary" icon={Pencil} onClick={() => setEditing(u)}>แก้ไข</Button>{u.id !== me.id && <DeleteButton itemLabel={`${u.name} · ${u.email}`} title="ลบรายชื่อนี้?" detail="ผู้ใช้จะถูกลบออกจากระบบและออกจากระบบทุกอุปกรณ์ ประวัติการใช้รถเดิมยังเก็บไว้ ไม่สามารถกู้คืนได้" successMessage="ลบรายชื่อแล้ว" onConfirm={() => userService.remove(u.id, me.id)} />}</div>
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
+              {canEdit(u) ? (
+                <Segmented size="sm" value={u.role} onChange={(r) => void setRole(u, r)} options={roleOptions} />
+              ) : (
+                <RoleBadge role={u.role} />
+              )}
+              {canEdit(u) && <div className="flex items-center gap-1"><Button size="sm" variant="secondary" icon={Pencil} onClick={() => setEditing(u)}>แก้ไข</Button>{u.id !== me.id && <DeleteButton itemLabel={`${u.name} · ${u.email}`} title="ลบรายชื่อนี้?" detail="ผู้ใช้จะถูกลบออกจากระบบและออกจากระบบทุกอุปกรณ์ ประวัติการใช้รถเดิมยังเก็บไว้ ไม่สามารถกู้คืนได้" successMessage="ลบรายชื่อแล้ว" onConfirm={() => userService.remove(u.id, me.id)} />}</div>}
             </div>
           </MobileCard>
         ))}
@@ -120,19 +123,15 @@ export function UsersTab() {
             <Td className="whitespace-nowrap">{u.department}</Td>
             <Td className="whitespace-nowrap">{u.phone || '—'}</Td>
             <Td>
-              <Segmented
-                size="sm"
-                value={u.role}
-                onChange={(r) => void setRole(u, r)}
-                options={[
-                  { value: 'admin', label: 'Fleet Admin' },
-                  { value: 'user', label: 'พนักงาน' },
-                ]}
-              />
+              {canEdit(u) ? (
+                <Segmented size="sm" value={u.role} onChange={(r) => void setRole(u, r)} options={roleOptions} />
+              ) : (
+                <RoleBadge role={u.role} />
+              )}
             </Td>
             <Td className="whitespace-nowrap text-muted">{u.lastLoginAt ? fmtDateTime(u.lastLoginAt) : 'ยังไม่เคย'}</Td>
             <Td>
-              <div className="flex items-center gap-1"><Button size="sm" variant="secondary" icon={Pencil} onClick={() => setEditing(u)}>แก้ไข</Button>{u.id !== me.id && <DeleteButton itemLabel={`${u.name} · ${u.email}`} title="ลบรายชื่อนี้?" detail="ผู้ใช้จะถูกลบออกจากระบบและออกจากระบบทุกอุปกรณ์ ประวัติการใช้รถเดิมยังเก็บไว้ ไม่สามารถกู้คืนได้" successMessage="ลบรายชื่อแล้ว" onConfirm={() => userService.remove(u.id, me.id)} />}</div>
+              {canEdit(u) && <div className="flex items-center gap-1"><Button size="sm" variant="secondary" icon={Pencil} onClick={() => setEditing(u)}>แก้ไข</Button>{u.id !== me.id && <DeleteButton itemLabel={`${u.name} · ${u.email}`} title="ลบรายชื่อนี้?" detail="ผู้ใช้จะถูกลบออกจากระบบและออกจากระบบทุกอุปกรณ์ ประวัติการใช้รถเดิมยังเก็บไว้ ไม่สามารถกู้คืนได้" successMessage="ลบรายชื่อแล้ว" onConfirm={() => userService.remove(u.id, me.id)} />}</div>}
             </Td>
           </tr>
         ))}
@@ -146,12 +145,22 @@ export function UsersTab() {
         rows={exportRows}
         onConfirm={confirmExport}
       />
-      {editing && <UserFormModal key={editing === 'new' ? 'new' : editing.id} user={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
+      {editing && <UserFormModal key={editing === 'new' ? 'new' : editing.id} user={editing === 'new' ? null : editing} actorId={me.id} canSetSystemAdmin={isSystemAdmin} onClose={() => setEditing(null)} />}
     </div>
   )
 }
 
-function UserFormModal({ user, onClose }: { user: User | null; onClose: () => void }) {
+const ROLE_CHOICES: Array<{ value: Role; label: string }> = [
+  { value: 'system_admin', label: 'ผู้ดูแล' },
+  { value: 'admin', label: 'แอดมิน' },
+  { value: 'user', label: 'พนักงาน' },
+]
+
+function RoleBadge({ role }: { role: Role }) {
+  return <Badge tone={role === 'user' ? 'neutral' : 'blue'}>{ROLE_LABEL[role]}</Badge>
+}
+
+function UserFormModal({ user, actorId, canSetSystemAdmin, onClose }: { user: User | null; actorId: string; canSetSystemAdmin: boolean; onClose: () => void }) {
   const toast = useToast()
   const [form, setForm] = useState<UserInput>(
     user ? { name: user.name, email: user.email, department: user.department, phone: user.phone, role: user.role } : { name: '', email: '', department: '', phone: '', role: 'user' },
@@ -164,8 +173,8 @@ function UserFormModal({ user, onClose }: { user: User | null; onClose: () => vo
     setBusy(true)
     setError(null)
     try {
-      if (user) await userService.update(user.id, form)
-      else await userService.create(form)
+      if (user) await userService.update(user.id, form, actorId)
+      else await userService.create(form, actorId)
       toast(user ? 'บันทึกข้อมูลแล้ว' : 'เพิ่มรายชื่อแล้ว')
       onClose()
     } catch (err) {
@@ -194,10 +203,11 @@ function UserFormModal({ user, onClose }: { user: User | null; onClose: () => vo
           <Field label="แผนก"><Input value={form.department} onChange={(e) => set('department', e.target.value)} /></Field>
           <Field label="โทรศัพท์"><Input value={form.phone} onChange={(e) => set('phone', e.target.value)} /></Field>
         </div>
-        <Field label="สิทธิ์">
+        <Field label="สิทธิ์" hint={canSetSystemAdmin ? undefined : 'ตั้งเป็นผู้ดูแลได้เฉพาะผู้ดูแล'}>
           <Select value={form.role} onChange={(e) => set('role', e.target.value as Role)}>
             <option value="user">พนักงาน</option>
-            <option value="admin">Fleet Admin</option>
+            <option value="admin">แอดมิน</option>
+            {canSetSystemAdmin && <option value="system_admin">ผู้ดูแล</option>}
           </Select>
         </Field>
         <ErrorText>{error}</ErrorText>

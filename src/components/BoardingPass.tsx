@@ -1,12 +1,14 @@
 import { ArrowRight, KeyRound, MapPin, SquareParking } from 'lucide-react'
 import { fmtDateShort, fmtTime, toDateKey } from '../lib/date'
 import { carName } from '../services/carService'
+import { fmtOverdue, isInUse, overdueMs } from '../services/overdueRules'
 import type { Booking, Car, User } from '../types'
 import { CarImage } from './CarImage'
 import { Button, LinkButton } from './ui'
 
 /** ข้อความเวลาแบบสัมพัทธ์ เช่น "อีก 45 นาที", "พรุ่งนี้ 09:00" */
 function whenLabel(b: Booking, now = Date.now()): string {
+  if (b.status === 'overdue') return `เกินกำหนดคืน ${fmtOverdue(overdueMs(b, now))} · ควรคืน ${fmtTime(b.end)} น.`
   if (b.status === 'in_progress') return `กำลังใช้รถ · คืน ${fmtTime(b.end)} น.`
   const mins = Math.round((new Date(b.start).getTime() - now) / 60_000)
   if (mins <= 0) return 'ถึงเวลารับรถแล้ว'
@@ -19,9 +21,9 @@ function whenLabel(b: Booking, now = Date.now()): string {
   return fmtDateShort(b.start)
 }
 
-/** การ์ดทริปถัดไป (ชื่อคอมโพเนนต์เดิม) — กระชับ, ข้อมูลสำคัญอยู่บนสุด, ปุ่มหลักอยู่ในระยะนิ้วโป้ง */
+/** การ์ดรายการถัดไป (ชื่อคอมโพเนนต์เดิม) — กระชับ, ข้อมูลสำคัญอยู่บนสุด, ปุ่มหลักอยู่ในระยะนิ้วโป้ง */
 export function BoardingPass({ booking, car, driver, currentUserId }: { booking: Booking; car: Car; driver?: User; currentUserId: string }) {
-  const inProgress = booking.status === 'in_progress'
+  const inProgress = isInUse(booking)
   const forSomeoneElse = booking.driverId !== currentUserId
 
   return (

@@ -33,7 +33,7 @@ export function AvailabilityGrid({ dateKey, startHour, endHour, busy, selStart, 
   const cls: Record<SlotState, string> = {
     free: 'bg-paper text-ink/40 hover:bg-brand-soft hover:text-brand',
     selected: 'bg-sun text-ink font-medium',
-    booked: 'bg-brand text-white/40 cursor-not-allowed',
+    booked: 'bg-red-500 text-white/60 cursor-not-allowed',
     buffer: 'bg-[repeating-linear-gradient(135deg,#f6f6f3_0_3px,#d9d8d2_3px_4px)] text-transparent cursor-not-allowed',
     past: 'bg-transparent text-ink/20 cursor-not-allowed ring-1 ring-inset ring-line',
   }
@@ -72,7 +72,7 @@ export function AvailabilityGrid({ dateKey, startHour, endHour, busy, selStart, 
       <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-line pt-3 text-xs text-muted">
         <Legend className="bg-paper ring-1 ring-inset ring-line" label="ว่าง" />
         <Legend className="bg-sun" label="ที่เลือก" />
-        <Legend className="bg-brand" label="มีคนจอง" />
+        <Legend className="bg-red-500" label="มีคนจอง" />
         {busy.some((b) => b.blockedStart < b.start || b.blockedEnd > b.end) && <Legend className="bg-[repeating-linear-gradient(135deg,#f6f6f3_0_2px,#c9c8c2_2px_3px)]" label="Buffer" />}
         <span className="num ml-auto text-ink">ว่าง {freeCount / 2} ชม.</span>
       </div>

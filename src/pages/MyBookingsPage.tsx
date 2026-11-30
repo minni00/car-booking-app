@@ -1,5 +1,5 @@
 import { ArrowRight, CalendarClock, ChevronRight, FileImage, History, Receipt, type LucideIcon } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { BOOKING_STATUS_LABEL } from '../components/StatusBadge'
 import { AttachmentViewer } from '../components/Attachments'
 import { errorMessage, useToast } from '../components/Toast'
@@ -11,6 +11,8 @@ import { useQuery } from '../lib/useQuery'
 import { Link, useLocation } from '../router'
 import { bookingService, distanceOf } from '../services/bookingService'
 import { carName, carService } from '../services/carService'
+import { fmtOverdue, isInUse, OVERDUE_DEFAULTS, overdueMs } from '../services/overdueRules'
+import { settingsService } from '../services/settingsService'
 import { TICKET_STATUS_LABEL, ticketService } from '../services/ticketService'
 import { userService } from '../services/userService'
 import type { Booking, Car, Ticket, User } from '../types'
@@ -26,15 +28,24 @@ export function MyBookingsPage() {
   const [cancelTarget, setCancelTarget] = useState<Booking | null>(null)
   const [cancelling, setCancelling] = useState(false)
 
+  // สถานะใกล้คืน / เกินกำหนด อัปเดตตามเวลาปัจจุบัน
+  const now = useNow(30_000)
   const { data, loading } = useQuery(async () => {
-    const [bookings, cars, users, tickets] = await Promise.all([bookingService.listForUser(user.id), carService.list(), userService.list(), ticketService.listForDriver(user.id)])
-    return { bookings, cars, users, tickets }
+    const [bookings, cars, users, tickets, settings] = await Promise.all([bookingService.listForUser(user.id), carService.list(), userService.list(), ticketService.listForDriver(user.id), settingsService.get()])
+    return { bookings, cars, users, tickets, settings }
   }, [user.id])
 
   if (loading || !data) return <Loading />
 
   const carOf = (id: string) => data.cars.find((c) => c.id === id)
-  const queue = data.bookings.filter((b) => b.status === 'upcoming' || b.status === 'in_progress')
+  const reminderMs = (data.settings.returnReminderMinutes ?? OVERDUE_DEFAULTS.returnReminderMinutes) * MIN
+  const phase = (b: Booking) => phaseOf(b, now, reminderMs)
+  // คิวจอง: เกินกำหนด → กำลังใช้ → รอใช้รถ (ในกลุ่มเรียงตามเวลาเริ่มเหมือนเดิม) — ยังไม่คืนรถจะไม่ย้ายไปประวัติ
+  const queue = data.bookings
+    .filter((b) => b.status === 'upcoming' || isInUse(b))
+    .map((b, i) => ({ b, i, rank: PHASE_RANK[phase(b).phase] }))
+    .sort((x, y) => x.rank - y.rank || x.i - y.i)
+    .map((x) => x.b)
   const history = data.bookings.filter((b) => !queue.includes(b)).reverse()
 
   const doCancel = async () => {
@@ -55,7 +66,7 @@ export function MyBookingsPage() {
     <ul className="divide-y divide-line border-y border-line">
       {items.map((b) => {
         const car = carOf(b.carId)
-        return car ? <BookingRow key={b.id} booking={b} car={car} users={data.users} userId={user.id} onCancel={withCancel ? () => setCancelTarget(b) : undefined} /> : null
+        return car ? <BookingRow key={b.id} booking={b} info={phase(b)} car={car} users={data.users} userId={user.id} onCancel={withCancel ? () => setCancelTarget(b) : undefined} /> : null
       })}
     </ul>
   )
@@ -65,7 +76,7 @@ export function MyBookingsPage() {
       <PageHeader
         title="การจองของฉัน"
         action={
-          <div className="hidden md:block">
+          <div className="hidden md:block lg:hidden">
             <LinkButton to="/fleet" variant="secondary">
               จองรถใหม่ <ArrowRight className="size-4" strokeWidth={1.75} />
             </LinkButton>
@@ -73,6 +84,9 @@ export function MyBookingsPage() {
         }
       />
 
+      {/* คอมพิวเตอร์: รายการด้านซ้าย + สรุปด้านขวา */}
+      <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start lg:gap-12 xl:grid-cols-[minmax(0,1fr)_360px] xl:gap-16">
+      <div className="min-w-0">
       <Segmented
         value={tab}
         onChange={setTab}
@@ -92,10 +106,10 @@ export function MyBookingsPage() {
             .sort((a, b) => (b.actualStart ?? b.start).localeCompare(a.actualStart ?? a.start))
             .map((b) => {
               const car = carOf(b.carId)
-              return car ? <HistoryRow key={b.id} booking={b} car={car} users={data.users} userId={user.id} /> : null
+              return car ? <HistoryRow key={b.id} booking={b} info={phase(b)} car={car} users={data.users} userId={user.id} /> : null
             })}
         </ul>
-      ) : <ListEmpty icon={History} title="ยังไม่มีประวัติการใช้รถ" description="ทริปที่คืนรถแล้ว ยกเลิก หรือ No-Show จะแสดงที่นี่" />)}
+      ) : <ListEmpty icon={History} title="ยังไม่มีประวัติการใช้รถ" description="รายการที่คืนรถแล้ว ยกเลิก หรือ No-Show จะแสดงที่นี่" />)}
 
       {tab === 'tickets' &&
         (data.tickets.length ? (
@@ -109,6 +123,10 @@ export function MyBookingsPage() {
         ) : (
           <ListEmpty icon={Receipt} title="ไม่มีใบสั่ง" description="ใบสั่งที่เกิดระหว่างเวลาใช้รถจริงของคุณจะแสดงที่นี่" />
         ))}
+
+      </div>
+      <MySummary bookings={data.bookings} tickets={data.tickets} next={queue[0]} nextInfo={queue[0] ? phase(queue[0]) : undefined} car={queue[0] ? carOf(queue[0].carId) : undefined} />
+      </div>
 
       <Modal
         open={!!cancelTarget}
@@ -127,22 +145,79 @@ export function MyBookingsPage() {
   )
 }
 
-/** สีสถานะการจอง (เฉพาะหน้านี้ — ไม่แก้ Badge กลาง) */
-const STATUS_STYLE: Record<Booking['status'], string> = {
-  upcoming: 'bg-brand-soft text-brand',
-  in_progress: 'bg-sun text-brand',
-  completed: 'bg-emerald-50 text-emerald-700',
-  cancelled: 'bg-paper text-muted',
-  no_show: 'bg-red-50 text-red-700',
+// ---------------- สถานะการใช้รถ (เฉพาะหน้านี้ — ไม่แก้ Badge กลาง) ----------------
+const MIN = 60_000
+
+function useNow(intervalMs: number) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), intervalMs)
+    return () => clearInterval(t)
+  }, [intervalMs])
+  return now
 }
 
-function StatusPill({ status, size = 'md' }: { status: Booking['status']; size?: 'md' | 'sm' }) {
+type Phase = 'upcoming' | 'running' | 'due_soon' | 'overdue' | 'returned' | 'returned_late' | 'cancelled' | 'no_show'
+/** ms = เวลาที่เหลือ (running / due_soon) หรือเวลาที่เกิน (overdue / returned_late) */
+interface PhaseInfo {
+  phase: Phase
+  ms: number
+}
+
+/**
+ * เงื่อนไขเดียวกับระบบตรวจเกินกำหนด (overdueRules): ยังไม่คืนรถ และเลยเวลาคืน (end รวมเวลาที่ขยายแล้ว) = เกินกำหนด
+ * ไม่รอสถานะ overdue จากรอบตรวจถัดไป จึงแสดงทันทีที่เลยเวลา
+ */
+function phaseOf(b: Booking, now: number, reminderMs: number): PhaseInfo {
+  if (isInUse(b)) {
+    const remaining = new Date(b.end).getTime() - now
+    if (remaining < 0) return { phase: 'overdue', ms: -remaining }
+    return { phase: remaining <= reminderMs ? 'due_soon' : 'running', ms: remaining }
+  }
+  if (b.status === 'completed') {
+    const late = overdueMs(b, now)
+    return late >= MIN ? { phase: 'returned_late', ms: late } : { phase: 'returned', ms: 0 }
+  }
+  if (b.status === 'cancelled' || b.status === 'no_show') return { phase: b.status, ms: 0 }
+  return { phase: 'upcoming', ms: 0 }
+}
+
+/** ลำดับในคิวจอง: เกินกำหนดก่อน แล้วกำลังใช้ */
+const PHASE_RANK: Record<Phase, number> = { overdue: 0, due_soon: 1, running: 1, upcoming: 2, returned: 3, returned_late: 3, cancelled: 3, no_show: 3 }
+
+const PHASE: Record<Phase, { label: string; style: string; dot?: string }> = {
+  upcoming: { label: 'รอใช้รถ', style: 'bg-brand-soft text-brand' },
+  running: { label: 'กำลังใช้งาน', style: 'bg-sun text-brand', dot: 'bg-brand' },
+  due_soon: { label: 'ใกล้ถึงเวลาคืน', style: 'bg-amber-100 text-amber-900', dot: 'bg-amber-500' },
+  overdue: { label: 'เกินกำหนดคืนรถ', style: 'bg-red-600 text-white', dot: 'bg-white' },
+  returned: { label: 'คืนรถแล้ว', style: 'bg-emerald-50 text-emerald-700' },
+  returned_late: { label: 'คืนรถแล้ว', style: 'bg-emerald-50 text-emerald-700' },
+  cancelled: { label: BOOKING_STATUS_LABEL.cancelled, style: 'bg-paper text-muted' },
+  no_show: { label: BOOKING_STATUS_LABEL.no_show, style: 'bg-red-50 text-red-700' },
+}
+
+function StatusPill({ info, size = 'md' }: { info: PhaseInfo; size?: 'md' | 'sm' }) {
+  const p = PHASE[info.phase]
   return (
-    <span className={cn('inline-flex items-center rounded-full font-medium whitespace-nowrap', size === 'sm' ? 'h-5 px-2 text-[11px] leading-[1.5]' : 'h-6 px-2.5 text-[12px] leading-[1.5]', STATUS_STYLE[status])}>
-      {status === 'in_progress' && <span className="mr-1.5 size-1.5 animate-pulse rounded-full bg-brand" />}
-      {BOOKING_STATUS_LABEL[status]}
+    <span className={cn('inline-flex items-center rounded-full font-medium whitespace-nowrap', size === 'sm' ? 'h-5 px-2 text-[11px] leading-[1.5]' : 'h-6 px-2.5 text-[12px] leading-[1.5]', p.style)}>
+      {p.dot && <span className={cn('mr-1.5 size-1.5 animate-pulse rounded-full', p.dot)} />}
+      {p.label}
     </span>
   )
+}
+
+/** ข้อความสั้นข้าง Badge — เวลาที่เหลือ / เกิน (ไม่ซ้ำกับชื่อสถานะ) */
+function PhaseNote({ info }: { info: PhaseInfo }) {
+  if (info.phase === 'overdue')
+    return (
+      <span className="text-[12px] font-medium text-red-600">
+        <span className="num font-semibold">เกิน {fmtOverdue(info.ms)}</span> · กรุณาคืนรถโดยเร็ว
+      </span>
+    )
+  if (info.phase === 'due_soon') return <span className="num text-[12px] font-medium text-amber-700">อีก {fmtOverdue(info.ms + MIN - 1)}</span>
+  if (info.phase === 'running') return <span className="num text-[12px] text-muted">เหลือ {fmtOverdue(info.ms + MIN - 1)}</span>
+  if (info.phase === 'returned_late') return <span className="num text-[12px] font-medium text-red-600">เกินกำหนด {fmtOverdue(info.ms)}</span>
+  return null
 }
 
 function ListEmpty({ icon: Icon, title, description, action }: { icon: LucideIcon; title: string; description: string; action?: ReactNode }) {
@@ -158,7 +233,7 @@ function ListEmpty({ icon: Icon, title, description, action }: { icon: LucideIco
   )
 }
 
-function BookingRow({ booking: b, car, users, userId, onCancel }: { booking: Booking; car: Car; users: User[]; userId: string; onCancel?: () => void }) {
+function BookingRow({ booking: b, info, car, users, userId, onCancel }: { booking: Booking; info: PhaseInfo; car: Car; users: User[]; userId: string; onCancel?: () => void }) {
   const driver = users.find((u) => u.id === b.driverId)
   const booker = users.find((u) => u.id === b.bookedById)
   const distance = distanceOf(b)
@@ -170,7 +245,11 @@ function BookingRow({ booking: b, car, users, userId, onCancel }: { booking: Boo
       {/* ซ้าย: เวลาเริ่ม–สิ้นสุด */}
       <div className={cn('pt-0.5', muted && 'opacity-50')}>
         <p className="num text-[20px] leading-tight font-semibold md:text-2xl">{fmtTime(b.start)}</p>
-        <p className="num text-[13px] leading-[1.6] text-muted">ถึง {fmtTime(b.end)}</p>
+        {info.phase === 'overdue' ? (
+          <p className="num text-[13px] leading-[1.45] font-medium text-red-600">กำหนดคืน {fmtTime(b.end)}</p>
+        ) : (
+          <p className="num text-[13px] leading-[1.6] text-muted">ถึง {fmtTime(b.end)}</p>
+        )}
         <p className="mt-1 text-[12px] leading-[1.5] whitespace-nowrap text-muted">{fmtDateShort(b.start)}</p>
       </div>
 
@@ -194,21 +273,22 @@ function BookingRow({ booking: b, car, users, userId, onCancel }: { booking: Boo
           {b.purpose}
         </p>
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
-          <StatusPill status={b.status} />
+          <StatusPill info={info} />
+          <PhaseNote info={info} />
           {proxy && <span className="text-[12px] text-muted">{proxy}</span>}
           {b.status === 'completed' && <span className="num text-[12px] text-muted">{distance != null ? fmtKm(distance) : '-'}</span>}
         </div>
 
-        {(b.status === 'upcoming' || b.status === 'in_progress') && (
+        {(b.status === 'upcoming' || isInUse(b)) && (
           <div className="mt-3 flex flex-wrap gap-2">
             {b.status === 'upcoming' && (
               <>
-                {b.driverId === userId && <LinkButton to={`/trip/${b.id}`} size="sm">เริ่มใช้รถ</LinkButton>}
+                {b.bookedById === userId && <LinkButton to={`/trip/${b.id}`} size="sm">เริ่มใช้รถ</LinkButton>}
                 <LinkButton to={`/book/${b.carId}?edit=${b.id}`} size="sm" variant="secondary">แก้ไข</LinkButton>
                 {onCancel && <Button size="sm" variant="ghost" onClick={onCancel} className="text-red-600 hover:bg-red-50">ยกเลิก</Button>}
               </>
             )}
-            {b.status === 'in_progress' && <LinkButton to={`/trip/${b.id}`} size="sm">ไปหน้าระหว่างขับขี่</LinkButton>}
+            {isInUse(b) && <LinkButton to={`/trip/${b.id}`} size="sm">ไปหน้าระหว่างขับขี่</LinkButton>}
           </div>
         )}
       </div>
@@ -216,8 +296,54 @@ function BookingRow({ booking: b, car, users, userId, onCancel }: { booking: Boo
   )
 }
 
+/** สรุปด้านขวา (คอมพิวเตอร์): รายการถัดไป + ตัวเลขเดือนนี้ + ใบสั่งค้าง */
+function MySummary({ bookings, tickets, next, nextInfo, car }: { bookings: Booking[]; tickets: Ticket[]; next?: Booking; nextInfo?: PhaseInfo; car?: Car }) {
+  const now = new Date()
+  const thisMonth = bookings.filter((b) => b.status === 'completed' && new Date(b.actualStart ?? b.start).getMonth() === now.getMonth() && new Date(b.actualStart ?? b.start).getFullYear() === now.getFullYear())
+  const km = thisMonth.reduce((sum, b) => sum + (distanceOf(b) ?? 0), 0)
+  const unpaid = tickets.filter((t) => t.status !== 'paid')
+  return (
+    <aside className="sticky top-24 hidden space-y-5 lg:block" aria-label="สรุปการใช้รถของฉัน">
+      {next && car && (
+        <Link to={`/trip/${next.id}`} className={cn('block rounded-2xl p-5 text-white transition-colors', nextInfo?.phase === 'overdue' ? 'bg-red-700 hover:bg-red-800' : 'bg-brand hover:bg-brand-deep')}>
+          <p className="flex items-center gap-2 text-[12px] text-white/80">
+            <span className={cn('size-1.5 rounded-full', nextInfo?.phase === 'overdue' ? 'animate-pulse bg-white' : nextInfo?.phase === 'due_soon' ? 'bg-amber-300' : 'bg-sun')} />
+            {nextInfo?.phase === 'overdue' ? `เกินกำหนดคืนรถ ${fmtOverdue(nextInfo.ms)}` : nextInfo?.phase === 'due_soon' ? `ใกล้ถึงเวลาคืน · อีก ${fmtOverdue(nextInfo.ms + MIN - 1)}` : nextInfo?.phase === 'running' ? 'กำลังใช้งาน' : 'รายการถัดไป'}
+          </p>
+          <p className="mt-2 text-[17px] leading-snug font-semibold">{carName(car)}</p>
+          <p className="num mt-0.5 text-[13px] text-white/70">{car.plate} · {fmtDateShort(next.start)}</p>
+          <p className="num mt-3 text-[22px] font-medium">{fmtTime(next.start)} – {fmtTime(next.end)}</p>
+        </Link>
+      )}
+      <div className="rounded-2xl border border-line">
+        <p className="border-b border-line px-5 py-3.5 text-[14px] font-semibold">เดือนนี้</p>
+        <dl className="grid grid-cols-2 divide-x divide-line">
+          <div className="px-5 py-4">
+            <dt className="text-[12px] text-muted">ใช้รถ</dt>
+            <dd className="num mt-1 text-[22px] leading-none font-medium">{thisMonth.length} <span className="text-[13px] font-normal text-muted">ครั้ง</span></dd>
+          </div>
+          <div className="px-5 py-4">
+            <dt className="text-[12px] text-muted">ระยะทาง</dt>
+            <dd className="num mt-1 text-[22px] leading-none font-medium">{km.toLocaleString('th-TH')} <span className="text-[13px] font-normal text-muted">กม.</span></dd>
+          </div>
+        </dl>
+        <div className={cn('flex items-center justify-between gap-3 border-t border-line px-5 py-3.5 text-[13px]', unpaid.length ? 'text-red-700' : 'text-muted')}>
+          <span className="flex items-center gap-2">
+            <span className={cn('size-1.5 rounded-full', unpaid.length ? 'bg-red-500' : 'bg-emerald-500')} />
+            {unpaid.length ? `ใบสั่งค้างชำระ ${unpaid.length} ใบ` : 'ไม่มีใบสั่งค้างชำระ'}
+          </span>
+          {unpaid.length > 0 && <span className="num font-semibold">{fmtBaht(unpaid.reduce((s, t) => s + t.amount, 0))}</span>}
+        </div>
+      </div>
+      <LinkButton to="/fleet" block size="lg">
+        จองรถใหม่ <ArrowRight className="size-4" strokeWidth={1.75} />
+      </LinkButton>
+    </aside>
+  )
+}
+
 /** Tab ประวัติ: รายการกระชับ เวลาซ้าย ข้อมูลรถขวา (ไม่มีปุ่มดำเนินการ) */
-function HistoryRow({ booking: b, car, users, userId }: { booking: Booking; car: Car; users: User[]; userId: string }) {
+function HistoryRow({ booking: b, info, car, users, userId }: { booking: Booking; info: PhaseInfo; car: Car; users: User[]; userId: string }) {
   const driver = users.find((u) => u.id === b.driverId)
   const booker = users.find((u) => u.id === b.bookedById)
   const distance = distanceOf(b)
@@ -240,7 +366,8 @@ function HistoryRow({ booking: b, car, users, userId }: { booking: Booking; car:
             {b.purpose}
           </p>
           <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1">
-            <StatusPill status={b.status} size="sm" />
+            <StatusPill info={info} size="sm" />
+            <PhaseNote info={info} />
             {b.status === 'completed' && distance != null && <span className="num text-[12px] text-muted">{fmtKm(distance)}</span>}
             {proxy && <span className="text-[12px] text-muted">{proxy}</span>}
             {(b.startIssue || b.endIssue) && (
@@ -286,7 +413,7 @@ function TicketRow({ ticket: t, car, driver, trip }: { ticket: Ticket; car?: Car
             <dd className="min-w-0 break-words">{driver?.name ?? 'ไม่พบผู้ขับ'}</dd>
             {trip && (
               <>
-                <dt className="text-muted">ทริป</dt>
+                <dt className="text-muted">รายการ</dt>
                 <dd className="min-w-0 break-words">
                   <span className="num">{fmtRange(trip.actualStart ?? trip.start, trip.actualEnd ?? trip.end)}</span>
                   <span className="text-muted"> · {trip.purpose}</span>

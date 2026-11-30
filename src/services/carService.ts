@@ -31,7 +31,7 @@ export const carService = {
   /** ลบรถ — ไม่ให้ลบถ้ายังมีคิวรอใช้รถหรือกำลังใช้งาน (ประวัติการใช้รถ/ใบสั่งเดิมยังเก็บไว้) */
   async remove(id: string): Promise<void> {
     const bookings = await db.list('bookings')
-    const active = bookings.filter((b) => b.carId === id && (b.status === 'upcoming' || b.status === 'in_progress'))
+    const active = bookings.filter((b) => b.carId === id && (b.status === 'upcoming' || b.status === 'in_progress' || b.status === 'overdue'))
     if (active.length) throw new Error(`ลบไม่ได้: รถคันนี้ยังมีคิวจอง/กำลังใช้งาน ${active.length} รายการ กรุณายกเลิกหรือรอคืนรถก่อน`)
     await db.remove('cars', id)
   },

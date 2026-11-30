@@ -36,7 +36,7 @@ export function TicketsTab() {
   const userOf = (id?: string | null) => users.find((u) => u.id === id)
   const tripOf = (id?: string | null) => bookings.find((b) => b.id === id)
 
-  const exportHeaders = ['เลขที่', 'วันเวลาเกิดเหตุ', 'ทะเบียนรถ', 'ข้อหา', 'สถานที่', 'จำนวนเงิน (บาท)', 'ผู้ขับขี่', 'อีเมลผู้ขับ', 'แผนก', 'ทริป (เวลาใช้จริง)', 'สถานะ', 'ไฟล์แนบ']
+  const exportHeaders = ['เลขที่', 'วันเวลาเกิดเหตุ', 'ทะเบียนรถ', 'ข้อหา', 'สถานที่', 'จำนวนเงิน (บาท)', 'ผู้ขับขี่', 'อีเมลผู้ขับ', 'แผนก', 'รายการ (เวลาใช้จริง)', 'สถานะ', 'ไฟล์แนบ']
   const exportRows = tickets.map((t) => {
     const driver = userOf(t.matchedDriverId)
     const trip = tripOf(t.matchedBookingId)
@@ -108,7 +108,7 @@ export function TicketsTab() {
               <MobileMeta
                 items={[
                   ['วันเวลา', fmtDateTime(t.occurredAt)],
-                  ['ผู้ขับ', driver ? driver.name : <span className="text-red-600">ไม่พบทริป</span>],
+                  ['ผู้ขับ', driver ? driver.name : <span className="text-red-600">ไม่พบรายการ</span>],
                 ]}
               />
               <div className="mt-4 flex items-center justify-between gap-3 border-t border-line pt-3">
@@ -141,7 +141,7 @@ export function TicketsTab() {
                 {driver ? (
                   <span className="inline-flex items-center gap-1.5"><Link2 className="size-3.5 text-accent" />{driver.name}</span>
                 ) : (
-                  <span className="inline-flex items-center gap-1.5 text-red-600"><UserRoundX className="size-3.5" />ไม่พบทริป</span>
+                  <span className="inline-flex items-center gap-1.5 text-red-600"><UserRoundX className="size-3.5" />ไม่พบรายการ</span>
                 )}
               </Td>
               <Td><Badge tone={STATUS_TONE[t.status]}>{TICKET_STATUS_LABEL[t.status]}</Badge></Td>
@@ -242,10 +242,10 @@ function TicketFormModal({ ticket, cars, users, bookings, onClose }: { ticket: T
           {matchedDriver ? (
             <>
               <p className="font-medium">จับคู่ผู้ขับอัตโนมัติ: {matchedDriver.name}</p>
-              {matchedTrip?.actualStart && <p className="mt-0.5 text-xs text-muted">ทริป "{matchedTrip.purpose}" · ใช้จริง {fmtRange(matchedTrip.actualStart, matchedTrip.actualEnd ?? new Date())}</p>}
+              {matchedTrip?.actualStart && <p className="mt-0.5 text-xs text-muted">รายการ "{matchedTrip.purpose}" · ใช้จริง {fmtRange(matchedTrip.actualStart, matchedTrip.actualEnd ?? new Date())}</p>}
             </>
           ) : (
-            <p className="text-red-700">ไม่พบทริปที่ใช้รถคันนี้ในเวลาดังกล่าว (ตรวจจาก actual_start – actual_end)</p>
+            <p className="text-red-700">ไม่พบรายการที่ใช้รถคันนี้ในเวลาดังกล่าว (ตรวจจาก actual_start – actual_end)</p>
           )}
         </div>
 

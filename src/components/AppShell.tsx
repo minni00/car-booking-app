@@ -31,7 +31,8 @@ export function Logo({ onDark = false }: { onDark?: boolean }) {
 
 /**
  * โครงหน้าแอป (Design System เดียวกันทุกหน้า)
- * - แถบหัวพื้นขาว: มือถือแสดงโลโก้ + อวาตาร์, iPad/คอมพิวเตอร์แสดงเมนูด้านบน
+ * - แถบหัวพื้นขาวเต็มความกว้าง: มือถือแสดงโลโก้ + อวาตาร์, iPad/คอมพิวเตอร์แสดงเมนูด้านบน
+ * - เนื้อหากว้างสุด 1440px จัดกึ่งกลางเมื่อจอใหญ่ (1920px)
  * - มือถือ: Bottom Navigation แบบแอปจริง (pill indicator ใต้ไอคอนที่เลือก) รองรับ safe-area ของ iPhone/Android
  */
 export function AppShell({ children }: { children: ReactNode }) {
@@ -41,16 +42,16 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const navLink = (active: boolean) =>
     cn(
-      'relative flex h-16 items-center text-[15px] transition-colors after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:rounded-full',
+      'relative flex h-16 items-center text-[15px] whitespace-nowrap transition-colors after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:rounded-full',
       active ? 'font-semibold text-brand after:bg-brand' : 'text-muted hover:text-ink',
     )
 
   return (
     <div className="min-h-dvh bg-white">
       <header className="sticky top-0 z-40 border-b border-line/70 bg-white/90 pt-safe backdrop-blur-xl">
-        <div className="mx-auto flex h-14 max-w-7xl items-center gap-10 px-4 md:h-16 md:px-6 lg:px-8">
+        <div className="mx-auto flex h-14 w-full max-w-[1440px] items-center gap-6 px-4 md:h-16 lg:gap-10 md:px-6 lg:px-10 2xl:px-12">
           <Logo />
-          <nav className="hidden flex-1 items-center gap-8 md:flex">
+          <nav className="hidden flex-1 items-center gap-5 md:flex lg:gap-8">
             {NAV.map((n) => (
               <Link key={n.to} to={n.to} className={navLink(n.match(pathname))}>
                 {n.label}
@@ -58,8 +59,9 @@ export function AppShell({ children }: { children: ReactNode }) {
             ))}
             {isAdmin && (
               <Link to="/admin" className={cn(navLink(adminActive), 'gap-2')}>
-                Admin Console
-                <span className="rounded-[4px] bg-sun px-1.5 py-px text-[10px] font-semibold text-ink">ADMIN</span>
+                <span className="lg:hidden">Admin</span>
+                <span className="hidden lg:inline">Admin Console</span>
+                <span className="hidden rounded-[4px] bg-sun px-1.5 py-px text-[10px] font-semibold text-ink lg:inline">ADMIN</span>
               </Link>
             )}
           </nav>
@@ -80,7 +82,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-7xl px-4 pt-5 pb-[calc(6rem+env(safe-area-inset-bottom))] md:px-6 md:pt-10 md:pb-16 lg:px-8">{children}</main>
+      <main className="mx-auto w-full max-w-[1440px] px-4 pt-5 pb-[calc(6rem+env(safe-area-inset-bottom))] md:px-6 md:pt-10 md:pb-16 lg:px-10 2xl:px-12">{children}</main>
 
       {/* Bottom Navigation (มือถือ) */}
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-line/70 bg-white/95 pb-safe shadow-[0_-4px_16px_rgba(11,31,58,0.04)] backdrop-blur-xl md:hidden" aria-label="เมนูหลัก">

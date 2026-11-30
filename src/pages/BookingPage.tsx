@@ -167,9 +167,11 @@ export function BookingPage({ carId }: { carId: string }) {
       pickupPin: pickupOn ? pickupPin : null,
     }
     try {
-      const saved = editing ? await bookingService.update(editing.id, input) : await bookingService.create(input)
-      toast(editing ? 'บันทึกการแก้ไขแล้ว' : 'จองรถสำเร็จ')
-      navigate(`/bookings/${saved.id}/confirmed`, { replace: true })
+      if (editing) await bookingService.update(editing.id, input)
+      else await bookingService.create(input)
+      toast(editing ? 'บันทึกการแก้ไขแล้ว' : 'จองสำเร็จ · ส่งอีเมลยืนยันแล้ว')
+      // ไม่มีหน้ายืนยันแยก — รายการใหม่แสดงในคิวจองทันที
+      navigate('/bookings', { replace: true })
     } catch (err) {
       setError(errorMessage(err))
     } finally {
@@ -259,9 +261,9 @@ export function BookingPage({ carId }: { carId: string }) {
                   <p className="mb-2 text-sm font-medium">คิวที่มีคนจองแล้ว · {fmtDateShort(parseDateKey(dateKey))}</p>
                   <ul className="space-y-1.5 text-sm">
                     {busy.map((b) => (
-                      <li key={b.bookingId} className="flex items-center justify-between gap-3 rounded-lg bg-paper px-3 py-2">
-                        <span className="font-medium">{fmtTime(b.start)}–{fmtTime(b.end)}</span>
-                        <span className="truncate text-muted">{users.find((u) => u.id === b.driverId)?.name ?? 'พนักงาน'}</span>
+                      <li key={b.bookingId} className="flex items-center justify-between gap-3 rounded-lg bg-red-50 px-3 py-2 ring-1 ring-red-100 ring-inset">
+                        <span className="flex items-center gap-2 font-medium text-red-700"><span className="size-1.5 shrink-0 rounded-full bg-red-500" />{fmtTime(b.start)}–{fmtTime(b.end)}</span>
+                        <span className="truncate text-red-700/75">{users.find((u) => u.id === b.driverId)?.name ?? 'พนักงาน'}</span>
                       </li>
                     ))}
                   </ul>
@@ -325,10 +327,13 @@ export function BookingPage({ carId }: { carId: string }) {
                 <LazyMap value={pickupPin} onChange={setPickupPin} height={200} gpsLabel="ใช้ตำแหน่งปัจจุบัน" />
               </OptionalSection>
 
-              <Button block size="lg" disabled={!ready} onClick={openReview}>
-                ตรวจสอบและยืนยันการจอง
-              </Button>
-              {!selStart && <p className="text-center text-xs text-muted">เลือกช่วงเวลาจากตารางว่างหรือช่องเวลาด้านบน</p>}
+              {/* มือถือใช้ปุ่มในแถบด้านล่างแทน — ไม่แสดงปุ่มซ้ำ */}
+              <div className="hidden space-y-4 md:block">
+                <Button block size="lg" disabled={!ready} onClick={openReview}>
+                  ตรวจสอบและยืนยันการจอง
+                </Button>
+                {!selStart && <p className="text-center text-xs text-muted">เลือกช่วงเวลาจากตารางว่างหรือช่องเวลาด้านบน</p>}
+              </div>
             </div>
           </Card>
         </div>

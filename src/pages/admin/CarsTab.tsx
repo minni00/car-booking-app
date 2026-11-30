@@ -11,6 +11,7 @@ import { fmtKm } from '../../lib/format'
 import { useQuery } from '../../lib/useQuery'
 import { bookingService } from '../../services/bookingService'
 import { carName, carService, type CarInput } from '../../services/carService'
+import { isInUse } from '../../services/overdueRules'
 import type { Branch, Car, FuelType } from '../../types'
 import { useBranchScope } from './branchScope'
 import { DeleteButton, ExportPreviewModal, MobileCard, MobileMeta, Table, Td } from './shared'
@@ -58,7 +59,8 @@ export function CarsTab() {
   const cars = scopeCars(data.cars)
   const bookings = scopeByCar(data.bookings, cars)
   const today = toDateKey()
-  const inUse = new Set(bookings.filter((b) => b.status === 'in_progress').map((b) => b.carId))
+  const inUse = new Set(bookings.filter((b) => isInUse(b)).map((b) => b.carId))
+  const overdueCars = new Set(bookings.filter((b) => b.status === 'overdue').map((b) => b.carId))
   const todayCount = bookings.filter((b) => toDateKey(b.start) === today && b.status !== 'cancelled').length
   const exportFilename = `fleetgo-cars-${all ? '' : `${branches.find((b) => b.id === branchId)?.code ?? ''}-`}${today}.csv`
   const exportHeaders = ['รหัสรถ', 'สาขา', 'ทะเบียน', 'จังหวัด', 'ยี่ห้อ', 'รุ่น', 'สี', 'ที่นั่ง', 'เชื้อเพลิง', 'เลขไมล์', 'สถานะการจอง', 'สถานะการใช้', 'จุดจอด', 'จุดรับกุญแจ', 'บริษัทประกัน', 'เลขกรมธรรม์', 'ประเภทประกัน', 'โทรศัพท์ประกัน', 'หมดอายุประกัน', 'หมดอายุ พ.ร.บ.', 'ไมล์เช็กระยะล่าสุด', 'รูปภาพ']
@@ -133,7 +135,7 @@ export function CarsTab() {
               <div className="min-w-0 flex-1">
                 <div className="flex items-start justify-between gap-2">
                   <p className="line-clamp-2 leading-snug font-semibold">{carName(car)}</p>
-                  <CarStatusBadge car={car} inUse={inUse.has(car.id)} />
+                  <CarStatusBadge car={car} inUse={inUse.has(car.id)} overdue={overdueCars.has(car.id)} />
                 </div>
                 <div className="mt-1.5">
                   <Plate plate={car.plate} size="sm" />
@@ -167,8 +169,8 @@ export function CarsTab() {
         {cars.map((car) => (
           <tr key={car.id}>
             {/* รูป 64×48 คงที่ */}
-            <Td className="w-[96px] py-2.5">
-              <CarImage car={car} className="h-12 w-16 shrink-0 rounded-lg object-cover" iconClassName="size-5" />
+            <Td className="w-[96px] min-w-[88px] py-2.5">
+              <CarImage car={car} className="h-12 w-16 max-w-none shrink-0 rounded-lg object-cover" iconClassName="size-5" />
             </Td>
             <Td className="w-[110px]">
               <Plate plate={car.plate} size="sm" />
@@ -194,7 +196,7 @@ export function CarsTab() {
               </span>
             </Td>
             <Td className="whitespace-nowrap">
-              <CarStatusBadge car={car} inUse={inUse.has(car.id)} />
+              <CarStatusBadge car={car} inUse={inUse.has(car.id)} overdue={overdueCars.has(car.id)} />
             </Td>
             <Td className="whitespace-nowrap">
               <div className="flex items-center gap-2">

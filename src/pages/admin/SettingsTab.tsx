@@ -1,4 +1,4 @@
-import { FileSpreadsheet, Save, Timer, TimerOff } from 'lucide-react'
+import { AlarmClock, FileSpreadsheet, Save, Timer, TimerOff } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { TestDataReset } from '../../components/AppDownload'
 import { BookingRules } from '../../components/BookingRules'
@@ -23,6 +23,8 @@ export function SettingsTab() {
   const { data, loading } = useQuery(() => settingsService.get())
   const [buffer, setBuffer] = useState<Settings['bufferMinutes']>(0)
   const [noShow, setNoShow] = useState<Settings['noShowMinutes']>(30)
+  const [reminder, setReminder] = useState(30)
+  const [repeat, setRepeat] = useState(30)
   const [busy, setBusy] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
 
@@ -30,21 +32,25 @@ export function SettingsTab() {
     if (!data) return
     setBuffer(data.bufferMinutes)
     setNoShow(data.noShowMinutes)
+    setReminder(data.returnReminderMinutes ?? 30)
+    setRepeat(data.overdueRepeatMinutes ?? 30)
   }, [data])
 
   if (loading || !data) return <Loading />
   const bufferValid = inRange(buffer, SETTING_LIMITS.buffer)
   const noShowValid = inRange(noShow, SETTING_LIMITS.noShow)
-  const dirty = buffer !== data.bufferMinutes || noShow !== data.noShowMinutes
+  const reminderValid = inRange(reminder, SETTING_LIMITS.returnReminder)
+  const repeatValid = inRange(repeat, SETTING_LIMITS.overdueRepeat)
+  const dirty = buffer !== data.bufferMinutes || noShow !== data.noShowMinutes || reminder !== (data.returnReminderMinutes ?? 30) || repeat !== (data.overdueRepeatMinutes ?? 30)
   const exportFilename = `fleetgo-settings-${toDateKey()}.csv`
-  const exportHeaders = ['รหัสการตั้งค่า', 'Buffer Time (นาที)', 'ตัดสิทธิ์ No-Show (นาที)', 'เวลาเริ่มวัน', 'เวลาสิ้นสุดวัน', 'รอบเช็กระยะ (กม.)']
-  const exportRows = [[data.id, data.bufferMinutes, data.noShowMinutes, data.dayStartHour, data.dayEndHour, data.serviceIntervalKm]]
+  const exportHeaders = ['รหัสการตั้งค่า', 'Buffer Time (นาที)', 'ตัดสิทธิ์ No-Show (นาที)', 'เวลาเริ่มวัน', 'เวลาสิ้นสุดวัน', 'รอบเช็กระยะ (กม.)', 'เตือนก่อนคืนรถ (นาที)', 'เตือนซ้ำเมื่อเกินกำหนด (นาที)']
+  const exportRows = [[data.id, data.bufferMinutes, data.noShowMinutes, data.dayStartHour, data.dayEndHour, data.serviceIntervalKm, data.returnReminderMinutes ?? 30, data.overdueRepeatMinutes ?? 30]]
   const confirmExport = () => downloadCSV(exportFilename, exportHeaders, exportRows)
 
   const save = async () => {
     setBusy(true)
     try {
-      await settingsService.update({ bufferMinutes: buffer, noShowMinutes: noShow })
+      await settingsService.update({ bufferMinutes: buffer, noShowMinutes: noShow, returnReminderMinutes: reminder, overdueRepeatMinutes: repeat })
       toast('บันทึกการตั้งค่าแล้ว มีผลกับการจองใหม่ทันที')
     } catch (err) {
       toast(errorMessage(err), 'error')
@@ -78,8 +84,22 @@ export function SettingsTab() {
             )}
           </div>
         </Card>
+        <Card>
+          <CardHeader icon={AlarmClock} title="แจ้งเตือนเวลาคืนรถ" subtitle="ระบบตรวจอัตโนมัติ: ใกล้ถึงเวลาคืน → เกินกำหนด (เปลี่ยนสถานะ + แจ้งผู้ใช้และแอดมิน) → เตือนซ้ำจนกว่าจะคืนรถ" />
+          <div className="space-y-5 p-5">
+            <div>
+              <p className="mb-2 text-sm font-medium">เตือนก่อนถึงเวลาคืนรถ</p>
+              <MinutesField value={reminder} onChange={setReminder} presets={[15, 30, 60]} limits={SETTING_LIMITS.returnReminder} />
+            </div>
+            <div>
+              <p className="mb-2 text-sm font-medium">เตือนซ้ำเมื่อยังไม่คืนรถ ทุก ๆ</p>
+              <MinutesField value={repeat} onChange={setRepeat} presets={[15, 30, 60]} limits={SETTING_LIMITS.overdueRepeat} />
+              {repeatValid && <p className="mt-3 text-sm text-muted">เตือนซ้ำสูงสุด 8 ครั้ง (ประมาณ {Math.round((repeat * 8) / 60 * 10) / 10} ชม.) เพื่อไม่ให้ส่งไม่รู้จบ</p>}
+            </div>
+          </div>
+        </Card>
         <div className="flex flex-wrap gap-2">
-          <Button icon={Save} onClick={() => void save()} loading={busy} disabled={!dirty || !bufferValid || !noShowValid}>
+          <Button icon={Save} onClick={() => void save()} loading={busy} disabled={!dirty || !bufferValid || !noShowValid || !reminderValid || !repeatValid}>
             บันทึกการตั้งค่า
           </Button>
           <Button variant="secondary" icon={FileSpreadsheet} onClick={() => setExportOpen(true)}>

@@ -1,5 +1,15 @@
 import type { Role, User } from '../types'
 import { db, newId } from './dataSource'
+import { isStaffRole, isSystemAdminRole } from './roles'
+
+/** แอดมินจัดการพนักงานและแอดมินได้ (รวมตั้งเป็นแอดมิน) — เฉพาะผู้ดูแลที่จัดการ/ตั้ง "ผู้ดูแล" ได้ */
+async function assertCanManage(actorId: string, target: { role: Role } | undefined, nextRole?: Role): Promise<void> {
+  const actor = await db.get('users', actorId)
+  if (!isStaffRole(actor?.role)) throw new Error('ไม่มีสิทธิ์จัดการรายชื่อ')
+  if (isSystemAdminRole(actor?.role)) return
+  if (target?.role === 'system_admin') throw new Error('แก้ไขหรือลบผู้ดูแลได้เฉพาะผู้ดูแล')
+  if (nextRole === 'system_admin') throw new Error('ตั้งเป็นผู้ดูแลได้เฉพาะผู้ดูแล')
+}
 
 export type UserInput = Pick<User, 'name' | 'email' | 'department' | 'phone' | 'role'>
 
@@ -25,19 +35,22 @@ export const userService = {
 
   findByEmail,
 
-  async create(input: UserInput): Promise<User> {
+  async create(input: UserInput, actorId: string): Promise<User> {
+    await assertCanManage(actorId, undefined, input.role)
     if (!input.name.trim() || !input.email.trim()) throw new Error('กรุณากรอกชื่อและอีเมล')
     if (await findByEmail(input.email)) throw new Error('อีเมลนี้มีอยู่ในระบบแล้ว')
     return db.create('users', { ...input, email: input.email.trim().toLowerCase(), id: newId('u'), createdAt: new Date().toISOString() })
   },
 
-  async update(id: string, patch: Partial<UserInput>): Promise<User> {
+  async update(id: string, patch: Partial<UserInput>, actorId: string): Promise<User> {
+    const target = await db.get('users', id)
+    await assertCanManage(actorId, target, patch.role !== target?.role ? patch.role : undefined)
     if (patch.email) {
       const dup = await findByEmail(patch.email)
       if (dup && dup.id !== id) throw new Error('อีเมลนี้มีอยู่ในระบบแล้ว')
       patch = { ...patch, email: patch.email.trim().toLowerCase() }
     }
-    if (patch.role === 'user') await ensureAnotherAdmin(id)
+    if (patch.role && patch.role !== 'system_admin') await ensureAnotherAdmin(id)
     return db.update('users', id, patch)
   },
 
@@ -49,17 +62,20 @@ export const userService = {
     if (id === currentUserId) throw new Error('ลบบัญชีของตัวเองไม่ได้')
     const user = await db.get('users', id)
     if (!user) return
-    if (user.role === 'admin') await ensureAnotherAdmin(id)
+    await assertCanManage(currentUserId, user)
+    await ensureAnotherAdmin(id)
     const bookings = await db.list('bookings')
-    const active = bookings.filter((b) => (b.driverId === id || b.bookedById === id) && (b.status === 'upcoming' || b.status === 'in_progress'))
+    const active = bookings.filter((b) => (b.driverId === id || b.bookedById === id) && (b.status === 'upcoming' || b.status === 'in_progress' || b.status === 'overdue'))
     if (active.length) throw new Error(`ลบไม่ได้: ผู้ใช้นี้ยังมีคิวจอง/กำลังใช้รถ ${active.length} รายการ กรุณายกเลิกหรือรอคืนรถก่อน`)
     const devices = await db.list('devices')
     for (const d of devices.filter((x) => x.userId === id)) await db.remove('devices', d.id)
     await db.remove('users', id)
   },
 
-  async setRole(id: string, role: Role): Promise<User> {
-    if (role === 'user') await ensureAnotherAdmin(id)
+  /** เปลี่ยนสิทธิ์ — แอดมินตั้ง แอดมิน/พนักงาน ได้ · ตั้งหรือลดสิทธิ์ ผู้ดูแล ได้เฉพาะผู้ดูแล */
+  async setRole(id: string, role: Role, actorId: string): Promise<User> {
+    await assertCanManage(actorId, await db.get('users', id), role)
+    if (role !== 'system_admin') await ensureAnotherAdmin(id)
     return db.update('users', id, { role })
   },
 
@@ -92,9 +108,10 @@ export const userService = {
   },
 }
 
+/** ต้องเหลือผู้ดูแลอย่างน้อย 1 คนเสมอ (ก่อนลดสิทธิ์ / ลบ ผู้ดูแล) */
 async function ensureAnotherAdmin(id: string): Promise<void> {
   const target = await db.get('users', id)
-  if (target?.role !== 'admin') return
-  const admins = (await db.list('users')).filter((u) => u.role === 'admin')
-  if (admins.length <= 1) throw new Error('ต้องมี Fleet Admin อย่างน้อย 1 คน')
+  if (target?.role !== 'system_admin') return
+  const owners = (await db.list('users')).filter((u) => u.role === 'system_admin')
+  if (owners.length <= 1) throw new Error('ต้องมีผู้ดูแลอย่างน้อย 1 คน')
 }

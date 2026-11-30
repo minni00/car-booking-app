@@ -2,7 +2,7 @@ import type { Attachment, Booking, Branch, Car, Device, MaintenanceRecord, Setti
 
 /**
  * Mock data สำหรับพัฒนาในเครื่อง
- * วันที่ทั้งหมดคำนวณจาก "วันนี้" เพื่อให้มีทริปถัดไป/ประวัติให้ทดลองเสมอ
+ * วันที่ทั้งหมดคำนวณจาก "วันนี้" เพื่อให้มีรายการถัดไป/ประวัติให้ทดลองเสมอ
  */
 
 export interface Seed {
@@ -60,7 +60,7 @@ function odometerPhoto(id: string, km: number): Attachment {
 const samplePhoto = (file: string, id: string): Attachment => ({ ...stockPhoto(file), id })
 
 /**
- * ข้อมูลระหว่างใช้รถของทริปตัวอย่าง: ตำแหน่ง (จุดขึ้นรถ/เริ่ม/ปลายทาง/คืน), รูปเลขไมล์, รูปรถ และการแจ้งปัญหาพร้อมรูป
+ * ข้อมูลระหว่างใช้รถของรายการตัวอย่าง: ตำแหน่ง (จุดขึ้นรถ/เริ่ม/ปลายทาง/คืน), รูปเลขไมล์, รูปรถ และการแจ้งปัญหาพร้อมรูป
  * ใช้ทั้งข้อมูลชุดใหม่และ migration ของข้อมูลเดิม
  */
 export const SEED_TRIP_DETAILS: Record<string, Partial<Booking>> = {
@@ -84,8 +84,22 @@ export const SEED_TRIP_DETAILS: Record<string, Partial<Booking>> = {
   },
 }
 
+/** ตัวอย่างรถเกินกำหนดคืน (Mazda 6กช 2468): กำลังใช้ เลยเวลาคืนมา 40 นาที และมีคิวถัดไปของธนกรในอีก 40 นาที */
+export function overdueDemoBookings(now: Date): Booking[] {
+  const iso = (offsetMin: number) => new Date(now.getTime() + offsetMin * 60_000).toISOString()
+  const round = (offsetMin: number) => { const d = new Date(now.getTime() + offsetMin * 60_000); d.setMinutes(Math.ceil(d.getMinutes() / 30) * 30, 0, 0); return d.toISOString() }
+  return [
+    { id: 'bk-0904', carId: 'car-06', bookedById: 'u-emp-03', driverId: 'u-emp-03', purpose: 'พบลูกค้า นิคมอุตสาหกรรมนวนคร', passengers: 2, start: iso(-220), end: iso(-40), status: 'in_progress', createdAt: iso(-1440), actualStart: iso(-215), startMileage: 61200, startGps: { lat: 13.98762, lng: 100.61793, label: 'GPS ±10 ม.' }, startPhotos: [], extensions: [] },
+    { id: 'bk-1006', carId: 'car-06', bookedById: 'u-emp-04', driverId: 'u-emp-04', purpose: 'ส่งสินค้าตัวอย่างให้ลูกค้า', passengers: 1, start: round(40), end: round(160), status: 'upcoming', createdAt: iso(-600) },
+  ]
+}
+
 export const DEMO_USER_ID = 'u-emp-01'
+/** ผู้ดูแล (ผู้สร้าง) */
 export const DEMO_ADMIN_ID = 'u-admin-01'
+/** แอดมิน (จัดการข้อมูล) */
+export const DEMO_STAFF_ID = 'u-admin-02'
+export const DEMO_STAFF_USER = (created: string): User => ({ id: DEMO_STAFF_ID, email: 'piya@fleetgo.co.th', name: 'ปิยะ รักษ์ดี', department: 'ฝ่ายบริหารยานพาหนะ', phone: '081-345-6789', role: 'admin', createdAt: created })
 
 function at(base: Date, dayOffset: number, hour: number, minute = 0): string {
   const d = new Date(base)
@@ -104,13 +118,14 @@ function dateOnly(base: Date, dayOffset: number): string {
 
 export function createSeed(now = new Date()): Seed {
   const created = at(now, -60, 9)
-  // ให้ทริปถัดไปของพนักงานเริ่มชั่วโมงถัดไป (หรือพรุ่งนี้ 09:00 ถ้าดึกแล้ว)
+  // ให้รายการถัดไปของพนักงานเริ่มชั่วโมงถัดไป (หรือพรุ่งนี้ 09:00 ถ้าดึกแล้ว)
   const nextHour = now.getHours() + 1
   const tripDay = nextHour >= 19 ? 1 : 0
   const tripHour = nextHour >= 19 ? 9 : Math.max(nextHour, 8)
 
   const users: User[] = [
-    { id: DEMO_ADMIN_ID, email: 'admin@fleetgo.co.th', name: 'วรรณา ศรีสุข', department: 'ฝ่ายบริหารยานพาหนะ', phone: '081-234-5678', role: 'admin', createdAt: created },
+    { id: DEMO_ADMIN_ID, email: 'admin@fleetgo.co.th', name: 'วรรณา ศรีสุข', department: 'ฝ่ายบริหารยานพาหนะ', phone: '081-234-5678', role: 'system_admin', createdAt: created },
+    DEMO_STAFF_USER(created),
     { id: DEMO_USER_ID, email: 'somchai@fleetgo.co.th', name: 'สมชาย ใจดี', department: 'ฝ่ายขาย', phone: '089-111-2233', role: 'user', createdAt: created },
     { id: 'u-emp-02', email: 'napat@fleetgo.co.th', name: 'ณภัทร วงศ์ทอง', department: 'ฝ่ายวิศวกรรม', phone: '086-555-0101', role: 'user', createdAt: created },
     { id: 'u-emp-03', email: 'kanya@fleetgo.co.th', name: 'กัญญา ประเสริฐ', department: 'ฝ่ายบัญชี', phone: '087-222-9090', role: 'user', createdAt: created },
@@ -136,7 +151,7 @@ export function createSeed(now = new Date()): Seed {
   const branches = seedBranches(created)
 
   const bookings: Booking[] = [
-    // ทริปถัดไปของพนักงานทดลอง
+    // รายการถัดไปของพนักงานทดลอง
     { id: 'bk-1001', carId: 'car-02', bookedById: DEMO_USER_ID, driverId: DEMO_USER_ID, purpose: 'พบลูกค้า บจก. สยามเทค', passengers: 2, start: at(now, tripDay, tripHour), end: at(now, tripDay, tripHour + 3), destination: { lat: 13.7466, lng: 100.5393, label: 'สยามพารากอน, ปทุมวัน กรุงเทพฯ' }, status: 'upcoming', createdAt: at(now, -2, 14) },
     // คิวในอนาคต
     { id: 'bk-1002', carId: 'car-04', bookedById: DEMO_USER_ID, driverId: 'u-emp-04', purpose: 'ส่งเอกสารสรรพากร (จองแทนธนกร)', passengers: 1, start: at(now, 2, 13), end: at(now, 2, 15), status: 'upcoming', createdAt: at(now, -1, 10) },
@@ -151,6 +166,7 @@ export function createSeed(now = new Date()): Seed {
   ]
 
   for (const b of bookings) if (SEED_TRIP_DETAILS[b.id]) Object.assign(b, SEED_TRIP_DETAILS[b.id])
+  bookings.push(...overdueDemoBookings(now))
 
   const tickets: Ticket[] = [
     { id: 'tk-001', carId: 'car-01', occurredAt: at(now, -3, 11, 32), location: 'ถ.บางนา-ตราด กม.3 ขาออก', violation: 'ขับรถเร็วเกินกำหนด (กล้องตรวจจับ)', amount: 500, status: 'notified', matchedBookingId: 'bk-0901', matchedDriverId: DEMO_USER_ID, createdAt: at(now, -1, 9) },

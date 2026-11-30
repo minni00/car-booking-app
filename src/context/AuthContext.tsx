@@ -1,15 +1,19 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
 import { authService, type LoginResult } from '../services/authService'
 import { subscribe } from '../services/events'
-import type { Session, User } from '../types'
+import { isStaffRole, isSystemAdminRole } from '../services/roles'
+import type { Role, Session, User } from '../types'
 
 interface AuthState {
   user: User | null
   session: Session | null
   ready: boolean
+  /** เข้า Admin Console ได้ (แอดมิน + ผู้ดูแล) */
   isAdmin: boolean
+  /** ผู้ดูแล — ตั้งค่ากติกา และตั้งสิทธิ์ผู้ใช้ */
+  isSystemAdmin: boolean
   loginEntra: () => Promise<LoginResult>
-  loginDemo: (role: 'user' | 'admin') => Promise<LoginResult>
+  loginDemo: (role: Role) => Promise<LoginResult>
   loginDemoNewEmployee: () => Promise<LoginResult>
   logout: () => Promise<void>
 }
@@ -52,7 +56,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     user,
     session,
     ready,
-    isAdmin: user?.role === 'admin',
+    isAdmin: isStaffRole(user?.role),
+    isSystemAdmin: isSystemAdminRole(user?.role),
     loginEntra: async () => apply(await authService.loginWithEntra()),
     loginDemo: async (role) => apply(await authService.loginDemo(role)),
     loginDemoNewEmployee: async () => apply(await authService.loginDemoNewEmployee()),

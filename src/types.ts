@@ -1,6 +1,7 @@
 // ---------- Domain types (ตรงกับตารางในฐานข้อมูลจริงภายหลัง) ----------
 
-export type Role = 'user' | 'admin'
+/** system_admin = ผู้ดูแล (ผู้สร้าง), admin = แอดมิน (จัดการข้อมูล), user = พนักงาน */
+export type Role = 'user' | 'admin' | 'system_admin'
 
 export interface User {
   id: string
@@ -86,7 +87,22 @@ export interface Car {
   branchId?: string | null
 }
 
-export type BookingStatus = 'upcoming' | 'in_progress' | 'completed' | 'cancelled' | 'no_show'
+/** overdue = เกินกำหนดคืนรถ (ยังใช้รถอยู่) — ระบบเปลี่ยนให้อัตโนมัติจาก in_progress เมื่อเลยเวลาคืน */
+export type BookingStatus = 'upcoming' | 'in_progress' | 'overdue' | 'completed' | 'cancelled' | 'no_show'
+
+/** ตราประทับการแจ้งเตือนที่ส่งแล้ว (กันส่งซ้ำ) — เวลาเป็น ISO */
+export interface TripAlerts {
+  /** เตือนใกล้ถึงเวลาคืน (ต่อเวลาคืน 1 ค่า — ถ้าขยายเวลาจะเตือนใหม่) */
+  dueSoonAt?: string
+  dueSoonFor?: string
+  /** เตือนเกินกำหนดครั้งแรก / ครั้งล่าสุด / จำนวนครั้ง */
+  overdueAt?: string
+  lastOverdueAt?: string
+  overdueCount?: number
+  /** (บนการจองคิวถัดไป) แจ้งว่ารถคันนี้ยังไม่ถูกคืน — จากการจองไหน */
+  delayWarnedAt?: string
+  delayWarnedFor?: string
+}
 export type FuelMethod = 'none' | 'company_card' | 'reimburse'
 
 export interface ExtensionRequest {
@@ -132,6 +148,13 @@ export interface Booking {
   /** แจ้งปัญหา/รอยบนรถ (ไม่บังคับ) */
   startIssue?: TripIssue | null
   endIssue?: TripIssue | null
+
+  // --- เกินกำหนดคืนรถ ---
+  /** เวลาคืนตามกำหนด ณ ตอนที่เริ่มเกิน (ISO) */
+  overdueSince?: string | null
+  /** นาทีที่คืนเกินกำหนด (บันทึกตอนคืนรถ) */
+  overdueMinutes?: number | null
+  alerts?: TripAlerts
 }
 
 /** ปัญหาหรือรอยที่พบบนรถ พร้อมรูปประกอบ */
@@ -182,6 +205,10 @@ export interface Settings {
   dayStartHour: number
   dayEndHour: number
   serviceIntervalKm: number
+  /** เตือนก่อนถึงเวลาคืนรถกี่นาที (ค่าเริ่มต้น 30) */
+  returnReminderMinutes?: number
+  /** เตือนซ้ำทุกกี่นาทีเมื่อยังไม่คืนรถ (ค่าเริ่มต้น 30) */
+  overdueRepeatMinutes?: number
 }
 
 export interface Session {
