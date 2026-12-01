@@ -22,7 +22,7 @@ export function FleetPage() {
   const [filter, setFilter] = useState<Filter>('all')
   const [q, setQ] = useState('')
   const { data, loading } = useQuery(async () => {
-    const [cars, bookings, branches, settings] = await Promise.all([carService.list(), bookingService.list(), branchService.list(), settingsService.get()])
+    const [cars, bookings, branches, settings] = await Promise.all([carService.list(), bookingService.listActive(), branchService.list(), settingsService.get()])
     const now = Date.now()
     const current = new Map(
       bookings

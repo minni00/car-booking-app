@@ -42,6 +42,11 @@ export interface GeoPoint {
   label?: string
 }
 
+/** ปลายทาง — พิมพ์ชื่อสถานที่ (ไม่มีพิกัด) หรือรายการเก่าที่ปักหมุดบนแผนที่ (มีพิกัด) */
+export type Destination = GeoPoint | { label: string; lat?: undefined; lng?: undefined }
+
+export const hasCoords = (p?: { lat?: number; lng?: number } | null): p is GeoPoint => typeof p?.lat === 'number' && typeof p?.lng === 'number'
+
 /** สาขา/สถานที่ตั้งรถ */
 export interface Branch {
   id: string
@@ -102,6 +107,11 @@ export interface TripAlerts {
   /** (บนการจองคิวถัดไป) แจ้งว่ารถคันนี้ยังไม่ถูกคืน — จากการจองไหน */
   delayWarnedAt?: string
   delayWarnedFor?: string
+  /** เตือนก่อนเวลารับรถ / ถึงเวลารับรถ (ต่อเวลาเริ่ม 1 ค่า — ถ้าแก้เวลาจะเตือนใหม่) */
+  pickupSoonFor?: string
+  pickupNowFor?: string
+  /** เตือนถึงกำหนดคืนรถ (ต่อเวลาคืน 1 ค่า) */
+  dueFor?: string
 }
 export type FuelMethod = 'none' | 'company_card' | 'reimburse'
 
@@ -123,7 +133,7 @@ export interface Booking {
   start: string // ISO
   end: string // ISO
   pickupPin?: GeoPoint | null
-  destination?: GeoPoint | null
+  destination?: Destination | null
   status: BookingStatus
   createdAt: string
 
@@ -148,6 +158,12 @@ export interface Booking {
   /** แจ้งปัญหา/รอยบนรถ (ไม่บังคับ) */
   startIssue?: TripIssue | null
   endIssue?: TripIssue | null
+  /** แจ้งรถเสีย/มีปัญหาระหว่างใช้รถ */
+  roadIssues?: Array<TripIssue & { at: string }>
+  /** หมายเหตุตอนเริ่มใช้รถ (ไม่บังคับ) */
+  startNote?: string | null
+  /** หมายเหตุตอนคืนรถ — บังคับเมื่อคืนเกินกำหนด (เหตุผลที่คืนช้า) */
+  endNote?: string | null
 
   // --- เกินกำหนดคืนรถ ---
   /** เวลาคืนตามกำหนด ณ ตอนที่เริ่มเกิน (ISO) */

@@ -25,14 +25,11 @@ const ALL_TABS: Array<{ key: string; label: string; short: string; icon: LucideI
 /** แท็บที่กรองข้อมูลตามสาขาที่เลือก */
 const BRANCH_SCOPED = new Set(['cars', 'usage', 'tickets', 'maintenance'])
 
-/** แท็บเฉพาะผู้ดูแล */
-const SYSTEM_ONLY = new Set(['settings'])
-
-/** Admin Console — route /admin เฉพาะแอดมิน / ผู้ดูแล (แท็บตั้งค่าเฉพาะผู้ดูแล) */
+/** Admin Console — route /admin เฉพาะแอดมิน / ผู้ดูแล (เห็นทุกแท็บรวมตั้งค่า) */
 export default function AdminPage() {
-  const { isAdmin, isSystemAdmin } = useAuth()
+  const { isAdmin } = useAuth()
   const { search } = useLocation()
-  const TABS = ALL_TABS.filter((t) => isSystemAdmin || !SYSTEM_ONLY.has(t.key))
+  const TABS = ALL_TABS
   const tab = TABS.some((t) => t.key === search.get('tab')) ? (search.get('tab') as string) : 'cars'
 
   if (!isAdmin) {

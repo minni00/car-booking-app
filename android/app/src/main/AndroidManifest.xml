@@ -41,14 +41,10 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
-    <!-- GPS จุดรับ/คืนรถ (Android 12+ ต้องขอ COARSE คู่กับ FINE) -->
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
     <!-- ถ่ายรูปเลขไมล์ / รูปรถ / รูปรอย -->
     <uses-permission android:name="android.permission.CAMERA" />
 
-    <!-- ไม่บังคับให้เครื่องต้องมีกล้อง/GPS จึงจะติดตั้งได้ -->
+    <!-- ไม่บังคับให้เครื่องต้องมีกล้องจึงจะติดตั้งได้ -->
     <uses-feature android:name="android.hardware.camera" android:required="false" />
-    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
 </manifest>

@@ -23,7 +23,8 @@ export function AvailabilityGrid({ dateKey, startHour, endHour, busy, selStart, 
   const stateOf = (slot: Date): SlotState => {
     const s = slot.getTime()
     const e = s + 30 * 60_000
-    if (selStart && selEnd && s >= selStart.getTime() && e <= selEnd.getTime()) return 'selected'
+    // ช่องที่ทับช่วงที่เลือก (รวมช่องปัจจุบันที่เริ่มจากเวลาตอนนี้ เช่น 15:18)
+    if (selStart && selEnd && s < selEnd.getTime() && e > selStart.getTime()) return 'selected'
     if (busy.some((b) => s < b.end && e > b.start)) return 'booked'
     if (busy.some((b) => s < b.blockedEnd && e > b.blockedStart)) return 'buffer'
     if (e <= now) return 'past'
@@ -35,7 +36,8 @@ export function AvailabilityGrid({ dateKey, startHour, endHour, busy, selStart, 
     selected: 'bg-sun text-ink font-medium',
     booked: 'bg-red-500 text-white/60 cursor-not-allowed',
     buffer: 'bg-[repeating-linear-gradient(135deg,#f6f6f3_0_3px,#d9d8d2_3px_4px)] text-transparent cursor-not-allowed',
-    past: 'bg-transparent text-ink/20 cursor-not-allowed ring-1 ring-inset ring-line',
+    // เวลาที่ผ่านไปแล้ว: ขีดฆ่าตัวเลข (แนวนอน) ให้เห็นว่ากดไม่ได้
+    past: 'bg-paper/70 text-ink/30 line-through decoration-ink/40 cursor-not-allowed ring-1 ring-inset ring-line',
   }
 
   const freeCount = hours.reduce((n, h) => n + ['00', '30'].filter((m) => stateOf(combine(dateKey, `${pad(h)}:${m}`)) === 'free').length, 0)
@@ -73,6 +75,7 @@ export function AvailabilityGrid({ dateKey, startHour, endHour, busy, selStart, 
         <Legend className="bg-paper ring-1 ring-inset ring-line" label="ว่าง" />
         <Legend className="bg-sun" label="ที่เลือก" />
         <Legend className="bg-red-500" label="มีคนจอง" />
+        {hours.some((h) => stateOf(combine(dateKey, `${pad(h)}:00`)) === 'past') && <Legend className="bg-paper/70 bg-[linear-gradient(transparent_calc(50%-0.5px),#9a998f_calc(50%-0.5px),#9a998f_calc(50%+0.5px),transparent_calc(50%+0.5px))] ring-1 ring-inset ring-line" label="ผ่านไปแล้ว" />}
         {busy.some((b) => b.blockedStart < b.start || b.blockedEnd > b.end) && <Legend className="bg-[repeating-linear-gradient(135deg,#f6f6f3_0_2px,#c9c8c2_2px_3px)]" label="Buffer" />}
         <span className="num ml-auto text-ink">ว่าง {freeCount / 2} ชม.</span>
       </div>

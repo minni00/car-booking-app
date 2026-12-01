@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { useAuth } from '../context/AuthContext'
 import { cn, initials } from '../lib/format'
 import { Link, useLocation } from '../router'
+import { NotificationBell } from './NotificationBell'
 
 interface NavItem {
   to: string
@@ -66,6 +67,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             )}
           </nav>
           <div className="ml-auto flex items-center gap-2 md:ml-0">
+            {user && <NotificationBell key={user.id} />}
             {isAdmin && (
               <Link to="/admin" className={cn('flex h-8 items-center rounded-full px-3 text-[13px] font-semibold md:hidden', adminActive ? 'bg-brand text-white' : 'bg-sun text-ink')}>
                 Admin

@@ -174,7 +174,7 @@ export function Segmented<T extends string | number>({ value, onChange, options,
             onClick={() => onChange(o.value)}
             className={cn(
               'flex-1 rounded-md font-medium whitespace-nowrap transition-colors',
-              size === 'sm' ? 'px-2.5 py-1 text-xs' : 'px-3.5 py-[7px] text-[13px]',
+              size === 'sm' ? 'px-3 py-2 text-xs md:px-2.5 md:py-1' : 'px-3.5 py-[7px] text-[13px]',
               active ? 'bg-white text-brand shadow-[0_1px_2px_rgba(11,31,58,0.06),0_0_0_1px_var(--color-line)]' : 'text-muted hover:text-ink',
             )}
           >
@@ -196,7 +196,7 @@ export function Switch({ checked, onChange, label, disabled }: { checked: boolea
       aria-label={label}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={cn('relative inline-flex h-[22px] w-10 shrink-0 items-center rounded-full transition-colors disabled:opacity-50', checked ? 'bg-brand' : 'bg-ink/15')}
+      className={cn("relative inline-flex h-[22px] w-10 shrink-0 items-center rounded-full transition-colors before:absolute before:-inset-x-1 before:-inset-y-2.5 before:content-[''] disabled:opacity-50", checked ? 'bg-brand' : 'bg-ink/15')}
     >
       <span className={cn('inline-block size-[18px] rounded-full bg-white transition-transform', checked ? 'translate-x-5' : 'translate-x-0.5')} />
     </button>

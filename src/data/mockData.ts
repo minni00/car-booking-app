@@ -91,10 +91,15 @@ export function overdueDemoBookings(now: Date): Booking[] {
   return [
     { id: 'bk-0904', carId: 'car-06', bookedById: 'u-emp-03', driverId: 'u-emp-03', purpose: 'พบลูกค้า นิคมอุตสาหกรรมนวนคร', passengers: 2, start: iso(-220), end: iso(-40), status: 'in_progress', createdAt: iso(-1440), actualStart: iso(-215), startMileage: 61200, startGps: { lat: 13.98762, lng: 100.61793, label: 'GPS ±10 ม.' }, startPhotos: [], extensions: [] },
     { id: 'bk-1006', carId: 'car-06', bookedById: 'u-emp-04', driverId: 'u-emp-04', purpose: 'ส่งสินค้าตัวอย่างให้ลูกค้า', passengers: 1, start: round(40), end: round(160), status: 'upcoming', createdAt: iso(-600) },
+    // คิวของสมชายต่อจากรถที่ยังไม่ถูกคืนอีกคัน (BYD) — ทดลองกล่อง "รถยังไม่ถูกคืน" ฝั่งพนักงาน
+    { id: 'bk-0905', carId: 'car-04', bookedById: 'u-emp-02', driverId: 'u-emp-02', purpose: 'ตรวจไซต์งานชลบุรี', passengers: 2, start: iso(-200), end: iso(-30), status: 'in_progress', createdAt: iso(-1440), actualStart: iso(-195), startMileage: 15420, startPhotos: [], extensions: [] },
+    { id: 'bk-1007', carId: 'car-04', bookedById: DEMO_USER_ID, driverId: DEMO_USER_ID, purpose: 'รับเอกสารที่สาขาชลบุรี', passengers: 1, start: round(30), end: round(90), status: 'upcoming', createdAt: iso(-500) },
   ]
 }
 
 export const DEMO_USER_ID = 'u-emp-01'
+/** เพื่อนร่วมงานที่สมชายจองรถให้ — ใช้ทดลองฝั่งผู้ถูกจองแทน */
+export const DEMO_FRIEND_ID = 'u-emp-04'
 /** ผู้ดูแล (ผู้สร้าง) */
 export const DEMO_ADMIN_ID = 'u-admin-01'
 /** แอดมิน (จัดการข้อมูล) */

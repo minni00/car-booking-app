@@ -16,6 +16,7 @@ import { settingsService } from '../services/settingsService'
 import { TICKET_STATUS_LABEL, ticketService } from '../services/ticketService'
 import { userService } from '../services/userService'
 import type { Booking, Car, Ticket, User } from '../types'
+import { CarWaitNotice } from '../components/CarWaitNotice'
 
 type Tab = 'queue' | 'history' | 'tickets'
 
@@ -52,7 +53,7 @@ export function MyBookingsPage() {
     if (!cancelTarget) return
     setCancelling(true)
     try {
-      await bookingService.cancel(cancelTarget.id)
+      await bookingService.cancel(cancelTarget.id, user.id)
       toast('ยกเลิกการจองแล้ว')
       setCancelTarget(null)
     } catch (err) {
@@ -84,9 +85,6 @@ export function MyBookingsPage() {
         }
       />
 
-      {/* คอมพิวเตอร์: รายการด้านซ้าย + สรุปด้านขวา */}
-      <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start lg:gap-12 xl:grid-cols-[minmax(0,1fr)_360px] xl:gap-16">
-      <div className="min-w-0">
       <Segmented
         value={tab}
         onChange={setTab}
@@ -123,10 +121,6 @@ export function MyBookingsPage() {
         ) : (
           <ListEmpty icon={Receipt} title="ไม่มีใบสั่ง" description="ใบสั่งที่เกิดระหว่างเวลาใช้รถจริงของคุณจะแสดงที่นี่" />
         ))}
-
-      </div>
-      <MySummary bookings={data.bookings} tickets={data.tickets} next={queue[0]} nextInfo={queue[0] ? phase(queue[0]) : undefined} car={queue[0] ? carOf(queue[0].carId) : undefined} />
-      </div>
 
       <Modal
         open={!!cancelTarget}
@@ -283,7 +277,8 @@ function BookingRow({ booking: b, info, car, users, userId, onCancel }: { bookin
           <div className="mt-3 flex flex-wrap gap-2">
             {b.status === 'upcoming' && (
               <>
-                {b.bookedById === userId && <LinkButton to={`/trip/${b.id}`} size="sm">เริ่มใช้รถ</LinkButton>}
+                <LinkButton to={`/trip/${b.id}`} size="sm">เริ่มใช้รถ</LinkButton>
+                {/* ผู้ขับที่ถูกจองให้มีสิทธิ์เหมือนคนจอง: เริ่มใช้รถ แก้ไข ยกเลิก */}
                 <LinkButton to={`/book/${b.carId}?edit=${b.id}`} size="sm" variant="secondary">แก้ไข</LinkButton>
                 {onCancel && <Button size="sm" variant="ghost" onClick={onCancel} className="text-red-600 hover:bg-red-50">ยกเลิก</Button>}
               </>
@@ -291,54 +286,9 @@ function BookingRow({ booking: b, info, car, users, userId, onCancel }: { bookin
             {isInUse(b) && <LinkButton to={`/trip/${b.id}`} size="sm">ไปหน้าระหว่างขับขี่</LinkButton>}
           </div>
         )}
+        <CarWaitNotice booking={b} className="mt-3" />
       </div>
     </li>
-  )
-}
-
-/** สรุปด้านขวา (คอมพิวเตอร์): รายการถัดไป + ตัวเลขเดือนนี้ + ใบสั่งค้าง */
-function MySummary({ bookings, tickets, next, nextInfo, car }: { bookings: Booking[]; tickets: Ticket[]; next?: Booking; nextInfo?: PhaseInfo; car?: Car }) {
-  const now = new Date()
-  const thisMonth = bookings.filter((b) => b.status === 'completed' && new Date(b.actualStart ?? b.start).getMonth() === now.getMonth() && new Date(b.actualStart ?? b.start).getFullYear() === now.getFullYear())
-  const km = thisMonth.reduce((sum, b) => sum + (distanceOf(b) ?? 0), 0)
-  const unpaid = tickets.filter((t) => t.status !== 'paid')
-  return (
-    <aside className="sticky top-24 hidden space-y-5 lg:block" aria-label="สรุปการใช้รถของฉัน">
-      {next && car && (
-        <Link to={`/trip/${next.id}`} className={cn('block rounded-2xl p-5 text-white transition-colors', nextInfo?.phase === 'overdue' ? 'bg-red-700 hover:bg-red-800' : 'bg-brand hover:bg-brand-deep')}>
-          <p className="flex items-center gap-2 text-[12px] text-white/80">
-            <span className={cn('size-1.5 rounded-full', nextInfo?.phase === 'overdue' ? 'animate-pulse bg-white' : nextInfo?.phase === 'due_soon' ? 'bg-amber-300' : 'bg-sun')} />
-            {nextInfo?.phase === 'overdue' ? `เกินกำหนดคืนรถ ${fmtOverdue(nextInfo.ms)}` : nextInfo?.phase === 'due_soon' ? `ใกล้ถึงเวลาคืน · อีก ${fmtOverdue(nextInfo.ms + MIN - 1)}` : nextInfo?.phase === 'running' ? 'กำลังใช้งาน' : 'รายการถัดไป'}
-          </p>
-          <p className="mt-2 text-[17px] leading-snug font-semibold">{carName(car)}</p>
-          <p className="num mt-0.5 text-[13px] text-white/70">{car.plate} · {fmtDateShort(next.start)}</p>
-          <p className="num mt-3 text-[22px] font-medium">{fmtTime(next.start)} – {fmtTime(next.end)}</p>
-        </Link>
-      )}
-      <div className="rounded-2xl border border-line">
-        <p className="border-b border-line px-5 py-3.5 text-[14px] font-semibold">เดือนนี้</p>
-        <dl className="grid grid-cols-2 divide-x divide-line">
-          <div className="px-5 py-4">
-            <dt className="text-[12px] text-muted">ใช้รถ</dt>
-            <dd className="num mt-1 text-[22px] leading-none font-medium">{thisMonth.length} <span className="text-[13px] font-normal text-muted">ครั้ง</span></dd>
-          </div>
-          <div className="px-5 py-4">
-            <dt className="text-[12px] text-muted">ระยะทาง</dt>
-            <dd className="num mt-1 text-[22px] leading-none font-medium">{km.toLocaleString('th-TH')} <span className="text-[13px] font-normal text-muted">กม.</span></dd>
-          </div>
-        </dl>
-        <div className={cn('flex items-center justify-between gap-3 border-t border-line px-5 py-3.5 text-[13px]', unpaid.length ? 'text-red-700' : 'text-muted')}>
-          <span className="flex items-center gap-2">
-            <span className={cn('size-1.5 rounded-full', unpaid.length ? 'bg-red-500' : 'bg-emerald-500')} />
-            {unpaid.length ? `ใบสั่งค้างชำระ ${unpaid.length} ใบ` : 'ไม่มีใบสั่งค้างชำระ'}
-          </span>
-          {unpaid.length > 0 && <span className="num font-semibold">{fmtBaht(unpaid.reduce((s, t) => s + t.amount, 0))}</span>}
-        </div>
-      </div>
-      <LinkButton to="/fleet" block size="lg">
-        จองรถใหม่ <ArrowRight className="size-4" strokeWidth={1.75} />
-      </LinkButton>
-    </aside>
   )
 }
 

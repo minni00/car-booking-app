@@ -20,7 +20,7 @@ import type { Device } from '../types'
 
 export function ProfilePage() {
   const user = useCurrentUser()
-  const { session, isAdmin, isSystemAdmin, logout } = useAuth()
+  const { session, isAdmin, logout } = useAuth()
   const toast = useToast()
   const [revokeTarget, setRevokeTarget] = useState<Device | null>(null)
   const [busy, setBusy] = useState(false)
@@ -102,7 +102,7 @@ export function ProfilePage() {
                 <QuickLink to="/admin?tab=tickets" label="ใบสั่ง & Export Excel" count={data?.adminStats?.pendingTickets} countLabel="รอแจ้ง" />
                 <QuickLink to="/admin?tab=users" label="รายชื่อ & สิทธิ์แอดมิน" />
                 <QuickLink to="/admin?tab=maintenance" label="ซ่อมบำรุง & พ.ร.บ." count={data?.adminStats?.alerts} countLabel="เตือน" />
-                {isSystemAdmin && <QuickLink to="/admin?tab=settings" label="ตั้งค่า Buffer / กติกา" />}
+                {isAdmin && <QuickLink to="/admin?tab=settings" label="ตั้งค่า Buffer / กติกา" />}
               </nav>
             </section>
           )}
@@ -137,10 +137,12 @@ export function ProfilePage() {
             )}
           </section>
 
-          <section>
-            <SectionTitle>อีเมลแจ้งเตือน</SectionTitle>
-            <EmailInbox email={user.email} />
-          </section>
+          {config.emailEnabled && (
+            <section>
+              <SectionTitle>อีเมลแจ้งเตือน</SectionTitle>
+              <EmailInbox email={user.email} />
+            </section>
+          )}
 
           <section>
             <SectionTitle>ระบบ</SectionTitle>

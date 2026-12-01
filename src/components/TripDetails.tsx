@@ -1,8 +1,9 @@
-import { AlertTriangle, ExternalLink, ImageIcon, MapPin } from 'lucide-react'
+import { AlertTriangle, ExternalLink, ImageIcon, MapPin, StickyNote } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { fmtDateTime } from '../lib/date'
 import { cn } from '../lib/format'
 import type { Attachment, Booking, GeoPoint, TripIssue } from '../types'
+import { hasCoords } from '../types'
 import { AttachmentThumb, AttachmentViewer } from './Attachments'
 import { LazyTripMap } from './LazyMap'
 
@@ -26,7 +27,7 @@ export function tripSpots(b: Booking): Spot[] {
   const out: Spot[] = []
   if (b.pickupPin && !sameSpot(b.pickupPin, b.startGps)) out.push({ key: 'pickup', label: 'จุดขึ้นรถ (ปักหมุดตอนจอง)', point: b.pickupPin })
   if (b.startGps) out.push({ key: 'start', label: 'จุดเริ่มใช้รถ (GPS)', point: b.startGps, time: b.actualStart })
-  if (b.destination) out.push({ key: 'destination', label: 'ปลายทาง', point: b.destination })
+  if (hasCoords(b.destination)) out.push({ key: 'destination', label: 'ปลายทาง', point: b.destination })
   if (b.endGps) out.push({ key: 'end', label: 'จุดคืนรถ (GPS)', point: b.endGps, time: b.actualEnd, note: b.returnParkingSpot ? `จอด ${b.returnParkingSpot}` : undefined })
   return out
 }
@@ -83,6 +84,7 @@ export function TripDetails({ booking: b, className }: { booking: Booking; class
   const spots = tripSpots(b)
   const issues: Array<[string, TripIssue, string | undefined]> = []
   if (b.startIssue) issues.push(['แจ้งตอนเริ่มใช้รถ', b.startIssue, b.actualStart])
+  for (const [i, r] of (b.roadIssues ?? []).entries()) issues.push([`แจ้งรถเสีย/มีปัญหา ระหว่างใช้รถ${(b.roadIssues?.length ?? 0) > 1 ? ` #${i + 1}` : ''}`, r, r.at])
   if (b.endIssue) issues.push(['แจ้งตอนคืนรถ', b.endIssue, b.actualEnd])
   const photos: Array<[Attachment, string]> = [
     ...(b.startOdometerPhoto ? [[b.startOdometerPhoto, 'เลขไมล์ตอนเริ่ม'] as [Attachment, string]] : []),
@@ -94,7 +96,16 @@ export function TripDetails({ booking: b, className }: { booking: Booking; class
 
   return (
     <div className={cn('space-y-6', className)}>
-      <Section icon={MapPin} title="ตำแหน่ง" empty="ไม่ได้บันทึกตำแหน่งในรายการนี้">
+      {(b.startNote || b.endNote) && (
+        <Section icon={StickyNote} title="หมายเหตุ">
+          <dl className="space-y-2.5 rounded-xl border border-line px-3.5 py-3 text-sm">
+            {b.startNote && <div><dt className="text-[12px] text-muted">ตอนเริ่มใช้รถ</dt><dd className="mt-0.5 break-words whitespace-pre-line">{b.startNote}</dd></div>}
+            {b.endNote && <div><dt className="text-[12px] text-muted">ตอนคืนรถ{(b.overdueMinutes ?? 0) > 0 && ' · เหตุผลที่คืนเกินเวลา'}</dt><dd className="mt-0.5 break-words whitespace-pre-line">{b.endNote}</dd></div>}
+          </dl>
+        </Section>
+      )}
+      {/* ตำแหน่ง — มีเฉพาะรายการเก่าที่เคยบันทึกไว้ */}
+      {spots.length > 0 && <Section icon={MapPin} title="ตำแหน่ง" empty="ไม่ได้บันทึกตำแหน่งในรายการนี้">
         {spots.length > 0 && (
           <div className="space-y-3">
             <LazyTripMap points={spots.map((s) => ({ point: s.point, label: s.label, color: COLORS[s.key] }))} />
@@ -118,7 +129,7 @@ export function TripDetails({ booking: b, className }: { booking: Booking; class
             </ol>
           </div>
         )}
-      </Section>
+      </Section>}
 
       <Section icon={AlertTriangle} title="แจ้งปัญหา / รอยบนรถ" empty="ไม่มีการแจ้งปัญหาในรายการนี้">
         {issues.length > 0 && (

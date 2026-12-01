@@ -6,6 +6,10 @@ export const config = {
   /** จุดสลับแหล่งข้อมูลจุดเดียว: 'mock' (localStorage) หรือ 'api' (REST) */
   dataSource: env.VITE_DATA_SOURCE === 'api' ? 'api' : 'mock',
   apiBaseUrl: env.VITE_API_BASE_URL ?? '',
+  /** ส่งอีเมลแจ้งเตือน — ปิดไว้ก่อน แจ้งผ่านแอปอย่างเดียว (กระดิ่ง + แจ้งเตือนเด้ง) · เปิดด้วย VITE_EMAIL_ENABLED=true */
+  emailEnabled: env.VITE_EMAIL_ENABLED === 'true',
+  /** เซิร์ฟเวอร์ส่งอีเมล (jobs/mail-server.ts) — ตั้งค่าแล้วจะส่งเมลจริงแม้ข้อมูลยังเป็นโหมด mock · ไม่ตั้ง = ใช้ apiBaseUrl (โหมด api) หรือเก็บในกล่องอีเมลทดสอบ */
+  mailApiUrl: ((env.VITE_MAIL_API_URL as string | undefined) ?? '').replace(/\/$/, ''),
   /** ลิงก์เว็บจริง (ใช้ในลิงก์ของอีเมล) — ไม่ตั้ง = ใช้โดเมนที่เปิดอยู่ */
   webUrl: ((env.VITE_WEB_URL as string | undefined) ?? '').replace(/\/$/, ''),
   entra: {

@@ -1,10 +1,9 @@
-import { ArrowLeft, Building2, CalendarDays, Check, ChevronRight, Fuel, Gauge, MapPin, Navigation, UserRound, Users } from 'lucide-react'
+import { ArrowLeft, Building2, CalendarDays, Check, ChevronRight, Fuel, Gauge, MapPin, UserRound, Users } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AvailabilityGrid } from '../components/AvailabilityGrid'
 import { BookingRules } from '../components/BookingRules'
 import { ALL_BRANCHES, BranchSelect } from '../components/BranchSelect'
 import { CarImage } from '../components/CarImage'
-import { LazyMap } from '../components/LazyMap'
 import { errorMessage, useToast } from '../components/Toast'
 import { Button, Card, CardHeader, ErrorText, Field, Input, LinkButton, Loading, Modal, Plate, Segmented, Select, Textarea } from '../components/ui'
 import { useCurrentUser } from '../context/AuthContext'
@@ -18,7 +17,7 @@ import { branchService } from '../services/branchService'
 import { carName, carService } from '../services/carService'
 import { settingsService } from '../services/settingsService'
 import { userService } from '../services/userService'
-import type { GeoPoint } from '../types'
+import type { Destination, GeoPoint } from '../types'
 
 export function BookingPage({ carId }: { carId: string }) {
   const user = useCurrentUser()
@@ -34,8 +33,9 @@ export function BookingPage({ carId }: { carId: string }) {
   const [passengers, setPassengers] = useState(1)
   const [forOther, setForOther] = useState(false)
   const [driverId, setDriverId] = useState(user.id)
-  const [destOn, setDestOn] = useState(false)
-  const [destination, setDestination] = useState<GeoPoint | null>(null)
+  // ปลายทาง: พิมพ์ชื่อสถานที่ (ไม่บังคับ) · รายการเก่าที่ปักหมุดไว้ เก็บพิกัดเดิมถ้าไม่ได้แก้ชื่อ
+  const [destination, setDestination] = useState<Destination | null>(null)
+  const [destText, setDestText] = useState('')
   const [pickupOn, setPickupOn] = useState(false)
   const [pickupPin, setPickupPin] = useState<GeoPoint | null>(null)
   const [carPickerOpen, setCarPickerOpen] = useState(false)
@@ -74,7 +74,7 @@ export function BookingPage({ carId }: { carId: string }) {
     setForOther(b.driverId !== user.id)
     setDriverId(b.driverId)
     setDestination(b.destination ?? null)
-    setDestOn(!!b.destination)
+    setDestText(b.destination?.label ?? '')
     setPickupPin(b.pickupPin ?? null)
     setPickupOn(!!b.pickupPin)
   }, [data?.editing, user.id])
@@ -119,14 +119,45 @@ export function BookingPage({ carId }: { carId: string }) {
   const selStart = start ? combine(dateKey, start) : null
   const selEnd = end ? combine(dateKey, end) : null
   const conflict = selStart && selEnd ? busy.some((b) => selStart.getTime() < b.blockedEnd && selEnd.getTime() > b.blockedStart) : false
-  const isPast = selStart ? selStart.getTime() < Date.now() - 5 * 60_000 : false
+  // ผ่านไปแล้วทั้งช่อง 30 นาที = จองไม่ได้ · ช่องปัจจุบันที่เริ่มไปแล้วจองได้โดยเริ่มจากเวลาตอนนี้
+  const isPast = selStart ? selStart.getTime() + 30 * 60_000 <= Date.now() : false
   const invalidRange = selStart && selEnd ? selEnd <= selStart : false
   const driver = users.find((u) => u.id === (forOther ? driverId : user.id))
   const canReview = !!selStart && !!selEnd && !conflict && !isPast && !invalidRange && purpose.trim().length > 0 && car.status === 'available'
   const dayEndTime = `${pad(cfg.dayEndHour)}:00`
 
+  /** ช่องเวลาปัจจุบันที่เริ่มไปแล้ว (เช่น เลือก 15:00 ตอน 15:18) → เริ่มจากเวลาตอนนี้ */
+  const fromNow = (key: string, hhmm: string) => {
+    const at = combine(key, hhmm).getTime()
+    const now = Date.now()
+    return at < now && at + 30 * 60_000 > now ? fmtTime(new Date(now)) : hhmm
+  }
+  const startOptions = timeOptions.slice(0, -1)
+  if (start && !startOptions.includes(start)) startOptions.unshift(start)
+
+  /** เหตุที่เลือกเวลาใน dropdown ไม่ได้ (ตรงกับตารางว่าง) — null = เลือกได้ */
+  const startBlock = (t: string): string | null => {
+    const at = combine(dateKey, t).getTime()
+    if (at + 30 * 60_000 <= Date.now()) return 'ผ่านไปแล้ว'
+    return busy.some((b) => at >= b.blockedStart && at < b.blockedEnd) ? 'มีคนจอง' : null
+  }
+  const endBlock = (t: string): string | null => {
+    if (!selStart) return null
+    const at = combine(dateKey, t).getTime()
+    return busy.some((b) => selStart.getTime() < b.blockedEnd && at > b.blockedStart) ? 'ชนคิวอื่น' : null
+  }
+  // เวลาที่เลือกไม่ได้: ขีดฆ่าตัวเลข (ใช้อักขระขีดทับ เพราะตัวเลือกของมือถือไม่รับ CSS) + กดไม่ได้
+  const strike = (t: string) => [...t].map((c) => `${c}̶`).join('')
+  const timeOption = (t: string, why: string | null, note?: string) => (
+    <option key={t} value={t} disabled={!!why} aria-label={why ? `${t} ${why}` : undefined}>
+      {why ? strike(t) : note ? `${t} · ${note}` : t}
+    </option>
+  )
+  /** ช่องเวลาปัจจุบัน (เช่น 13:30 ตอน 13:38) → เลือกแล้วเริ่มจากเวลาตอนนี้ */
+  const isNowSlot = (t: string) => fromNow(dateKey, t) !== t
+
   const onPick = (slot: Date) => {
-    const hhmm = fmtTime(slot)
+    const hhmm = fromNow(dateKey, fmtTime(slot))
     if (!picking || !selStart || slot < selStart) {
       setStart(hhmm)
       const defEnd = addMinutes(slot, 60)
@@ -161,15 +192,16 @@ export function BookingPage({ carId }: { carId: string }) {
       driverId: forOther ? driverId : user.id,
       purpose,
       passengers,
-      start: selStart.toISOString(),
+      // เวลารับรถที่เลยมาแล้วระหว่างกรอกฟอร์ม → ยึดเวลาปัจจุบัน
+      start: new Date(Math.max(selStart.getTime(), Math.min(Date.now(), selEnd.getTime() - 60_000))).toISOString(),
       end: selEnd.toISOString(),
-      destination: destOn ? destination : null,
+      destination: destText.trim() ? (destination?.label === destText.trim() ? destination : { label: destText.trim() }) : null,
       pickupPin: pickupOn ? pickupPin : null,
     }
     try {
-      if (editing) await bookingService.update(editing.id, input)
+      if (editing) await bookingService.update(editing.id, input, user.id)
       else await bookingService.create(input)
-      toast(editing ? 'บันทึกการแก้ไขแล้ว' : 'จองสำเร็จ · ส่งอีเมลยืนยันแล้ว')
+      toast(editing ? 'บันทึกการแก้ไขแล้ว' : 'จองสำเร็จ')
       // ไม่มีหน้ายืนยันแยก — รายการใหม่แสดงในคิวจองทันที
       navigate('/bookings', { replace: true })
     } catch (err) {
@@ -190,7 +222,7 @@ export function BookingPage({ carId }: { carId: string }) {
 
   return (
     <div className="pb-20 md:pb-0">
-      <Link to={editing ? '/bookings' : '/fleet'} className="mb-4 inline-flex items-center gap-1.5 text-sm text-muted hover:text-ink">
+      <Link to={editing ? '/bookings' : '/fleet'} className="-my-2.5 mb-1.5 inline-flex items-center gap-1.5 py-2.5 text-sm text-muted hover:text-ink">
         <ArrowLeft className="size-4" /> {editing ? 'การจองของฉัน' : 'รถทั้งหมด'}
       </Link>
       <h1 className="mb-6 text-[30px] leading-[1.1] font-semibold tracking-[-0.025em] md:mb-10 md:text-[44px]">{editing ? 'แก้ไขการจอง' : 'จองรถ'}</h1>
@@ -230,29 +262,38 @@ export function BookingPage({ carId }: { carId: string }) {
             <span id="availability" className="block scroll-mt-20" />
             <CardHeader icon={CalendarDays} title="ตารางว่างรายชั่วโมง" subtitle="แตะเวลาเริ่ม แล้วแตะเวลาสิ้นสุด" />
             <div className="p-5">
-              <div className="-mx-1 mb-4 flex gap-2 overflow-x-auto px-1 pb-1">
-                {days.map((k) => {
-                  const d = parseDateKey(k)
-                  return (
-                    <button
-                      key={k}
-                      type="button"
-                      onClick={() => changeDate(k)}
-                      className={cn('flex w-14 shrink-0 flex-col items-center rounded-xl border py-2 transition-colors', k === dateKey ? 'border-brand bg-brand text-white' : 'border-line bg-white hover:border-ink/30')}
-                    >
-                      <span className={cn('text-[11px]', k === dateKey ? 'text-white/70' : 'text-muted')}>{d.toLocaleDateString('th-TH', { weekday: 'short' })}</span>
-                      <span className="font-display text-lg font-semibold">{d.getDate()}</span>
-                    </button>
-                  )
-                })}
-                <input
-                  type="date"
-                  value={dateKey}
-                  min={toDateKey()}
-                  onChange={(e) => e.target.value && changeDate(e.target.value)}
-                  className="h-auto shrink-0 rounded-xl border border-line px-2 text-sm"
-                  aria-label="เลือกวันอื่น"
-                />
+              {/* เลือกวัน: 7 วันพอดีหนึ่งแถว ไม่ต้องเลื่อนบนมือถือ · วันที่ไกลกว่านั้นกด "วันอื่น" (ปฏิทินของเครื่อง) */}
+              <div className="mb-4">
+                <div className="mb-2.5 flex items-center justify-between gap-3">
+                  <p className="text-[15px] font-semibold">{parseDateKey(dateKey).toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'short' })}</p>
+                  <input
+                    type="date"
+                    value={dateKey}
+                    min={toDateKey()}
+                    onChange={(e) => e.target.value && changeDate(e.target.value)}
+                    aria-label="เลือกวันที่"
+                    className="h-9 w-[145px] shrink-0 cursor-pointer rounded-full border border-line px-3 text-[13px] font-medium text-brand hover:border-brand/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                  />
+                </div>
+                <div className="grid grid-cols-7 gap-1.5">
+                  {days.map((k, i) => {
+                    const d = parseDateKey(k)
+                    const on = k === dateKey
+                    return (
+                      <button
+                        key={k}
+                        type="button"
+                        onClick={() => changeDate(k)}
+                        aria-pressed={on}
+                        aria-label={d.toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'long' })}
+                        className={cn('flex h-[58px] min-w-0 flex-col items-center justify-center rounded-xl border transition-colors', on ? 'border-brand bg-brand text-white' : 'border-line bg-white active:bg-paper hover:border-ink/30')}
+                      >
+                        <span className={cn('text-[11px] leading-none', on ? 'text-white/75' : i === 0 ? 'font-medium text-brand' : 'text-muted')}>{i === 0 ? 'วันนี้' : WEEKDAY[d.getDay()]}</span>
+                        <span className="num mt-1.5 text-[17px] leading-none font-semibold">{d.getDate()}</span>
+                      </button>
+                    )
+                  })}
+                </div>
               </div>
               <AvailabilityGrid dateKey={dateKey} startHour={cfg.dayStartHour} endHour={cfg.dayEndHour} busy={busy} selStart={selStart} selEnd={selEnd} onPick={onPick} />
 
@@ -281,15 +322,17 @@ export function BookingPage({ carId }: { carId: string }) {
             <div className="space-y-4 p-5">
               <div className="grid grid-cols-2 gap-3">
                 <Field label="เวลารับรถ">
-                  <Select value={start ?? ''} onChange={(e) => { setStart(e.target.value || null); setPicking(false) }}>
+                  <Select value={start ?? ''} onChange={(e) => { setStart(e.target.value ? fromNow(dateKey, e.target.value) : null); setPicking(false) }}>
                     <option value="">เลือกเวลา</option>
-                    {timeOptions.slice(0, -1).map((t) => <option key={t} value={t}>{t}</option>)}
+                    {/* มือถือ: ซ่อนเวลาที่ผ่านไปแล้ว ให้รายการสั้น · เวลาที่มีคนจองแสดงจาง กดไม่ได้ */}
+                    {startOptions.filter((t) => t === start || startBlock(t) !== 'ผ่านไปแล้ว').map((t) => timeOption(t, t === start ? null : startBlock(t), isNowSlot(t) ? 'เริ่มตอนนี้' : undefined))}
                   </Select>
                 </Field>
                 <Field label="เวลาคืนรถ">
                   <Select value={end ?? ''} onChange={(e) => { setEnd(e.target.value || null); setPicking(false) }}>
                     <option value="">เลือกเวลา</option>
-                    {timeOptions.filter((t) => !start || t > start).map((t) => <option key={t} value={t}>{t}</option>)}
+                    {/* แสดงเฉพาะเวลาคืนที่เลือกได้จริง (ถึงก่อนคิวถัดไป) */}
+                    {timeOptions.filter((t) => (!start || t > start) && (t === end || !endBlock(t))).map((t) => timeOption(t, null))}
                   </Select>
                 </Field>
               </div>
@@ -320,12 +363,9 @@ export function BookingPage({ carId }: { carId: string }) {
                 )}
               </div>
 
-              <OptionalSection icon={Navigation} title="ปลายทางบนแผนที่" on={destOn} onToggle={setDestOn}>
-                <LazyMap value={destination} onChange={setDestination} height={220} />
-              </OptionalSection>
-              <OptionalSection icon={MapPin} title="ปักหมุดจุดขึ้นรถล่วงหน้า" on={pickupOn} onToggle={setPickupOn}>
-                <LazyMap value={pickupPin} onChange={setPickupPin} height={200} gpsLabel="ใช้ตำแหน่งปัจจุบัน" />
-              </OptionalSection>
+              <Field label="ปลายทาง (ไม่บังคับ)">
+                <Input value={destText} onChange={(e) => setDestText(e.target.value)} maxLength={120} placeholder="เช่น สยามพารากอน, บจก. สยามเทค บางนา" />
+              </Field>
 
               {/* มือถือใช้ปุ่มในแถบด้านล่างแทน — ไม่แสดงปุ่มซ้ำ */}
               <div className="hidden space-y-4 md:block">
@@ -415,7 +455,7 @@ export function BookingPage({ carId }: { carId: string }) {
                 <SummaryRow label="ผู้ขับขี่" value={<span className="inline-flex items-center gap-1"><UserRound className="size-3.5" />{driver?.name}{forOther && ' (จองแทน)'}</span>} />
                 <SummaryRow label="วัตถุประสงค์" value={purpose} />
                 <SummaryRow label="ผู้โดยสาร" value={`${passengers} คน`} />
-                <SummaryRow label="ปลายทาง" value={destOn && destination ? destination.label ?? 'ปักหมุดแล้ว' : 'ไม่ระบุ'} />
+                <SummaryRow label="ปลายทาง" value={destText.trim() || 'ไม่ระบุ'} />
                 {carBranch && <SummaryRow label="สาขา" value={carBranch} />}
                 <SummaryRow label="จุดจอด / กุญแจ" value={`${car.parkingSpot} · ${car.keyLocation}`} />
               </dl>
@@ -436,20 +476,8 @@ export function BookingPage({ carId }: { carId: string }) {
   )
 }
 
-function OptionalSection({ icon: Icon, title, on, onToggle, children }: { icon: typeof MapPin; title: string; on: boolean; onToggle: (v: boolean) => void; children: ReactNode }) {
-  return (
-    <div className="rounded-xl border border-line">
-      <button type="button" onClick={() => onToggle(!on)} className="flex w-full items-center gap-2.5 px-3.5 py-3 text-left">
-        <Icon className="size-4 text-muted" />
-        <span className="flex-1 text-sm font-medium">
-          {title} <span className="font-normal text-muted">(ไม่บังคับ)</span>
-        </span>
-        <span className={cn('text-xs font-medium', on ? 'text-accent' : 'text-muted')}>{on ? 'ซ่อน' : 'เพิ่ม'}</span>
-      </button>
-      {on && <div className="border-t border-line p-3.5">{children}</div>}
-    </div>
-  )
-}
+/** ชื่อวันแบบย่อ (อา.–ส.) ให้ปุ่มเลือกวันพอดีหนึ่งแถวบนมือถือ */
+const WEEKDAY = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.']
 
 function SummaryRow({ label, value }: { label: string; value: ReactNode }) {
   return (

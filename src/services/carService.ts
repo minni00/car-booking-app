@@ -1,5 +1,6 @@
 import type { Car, CarStatus } from '../types'
 import { db, newId } from './dataSource'
+import { notificationService, notifySafely } from './notificationService'
 
 export type CarInput = Omit<Car, 'id'>
 
@@ -30,13 +31,22 @@ export const carService = {
 
   /** ลบรถ — ไม่ให้ลบถ้ายังมีคิวรอใช้รถหรือกำลังใช้งาน (ประวัติการใช้รถ/ใบสั่งเดิมยังเก็บไว้) */
   async remove(id: string): Promise<void> {
-    const bookings = await db.list('bookings')
+    const bookings = await db.list('bookings', { status: ['upcoming', 'in_progress', 'overdue'] })
     const active = bookings.filter((b) => b.carId === id && (b.status === 'upcoming' || b.status === 'in_progress' || b.status === 'overdue'))
     if (active.length) throw new Error(`ลบไม่ได้: รถคันนี้ยังมีคิวจอง/กำลังใช้งาน ${active.length} รายการ กรุณายกเลิกหรือรอคืนรถก่อน`)
     await db.remove('cars', id)
   },
 
-  setStatus: (id: string, status: CarStatus) => db.update('cars', id, { status }),
+  /** เปิด/ปิดจอง — ปิดซ่อมแล้วแจ้งผู้จองคิวที่ยังไม่เริ่ม (รถที่จองไม่พร้อมใช้งาน) และแอดมิน */
+  async setStatus(id: string, status: CarStatus): Promise<Car> {
+    const before = await db.get('cars', id)
+    const car = await db.update('cars', id, { status })
+    if (status === 'maintenance' && before?.status !== 'maintenance') {
+      const affected = (await db.list('bookings', { carId: id, status: 'upcoming' })).filter((b) => b.carId === id && b.status === 'upcoming').sort((a, b) => a.start.localeCompare(b.start))
+      await notifySafely(() => notificationService.carUnavailable(car, affected))
+    }
+    return car
+  },
 }
 
 export const carName = (car: Pick<Car, 'brand' | 'model'>) => `${car.brand} ${car.model}`

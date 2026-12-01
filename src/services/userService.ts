@@ -64,7 +64,7 @@ export const userService = {
     if (!user) return
     await assertCanManage(currentUserId, user)
     await ensureAnotherAdmin(id)
-    const bookings = await db.list('bookings')
+    const bookings = await db.list('bookings', { status: ['upcoming', 'in_progress', 'overdue'] })
     const active = bookings.filter((b) => (b.driverId === id || b.bookedById === id) && (b.status === 'upcoming' || b.status === 'in_progress' || b.status === 'overdue'))
     if (active.length) throw new Error(`ลบไม่ได้: ผู้ใช้นี้ยังมีคิวจอง/กำลังใช้รถ ${active.length} รายการ กรุณายกเลิกหรือรอคืนรถก่อน`)
     const devices = await db.list('devices')

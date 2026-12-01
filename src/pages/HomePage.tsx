@@ -10,7 +10,7 @@ import { ALL_BRANCHES } from '../components/BranchSelect'
 import { useBookingBranch } from '../lib/bookingBranch'
 import { useQuery } from '../lib/useQuery'
 import { Link } from '../router'
-import { bookingService } from '../services/bookingService'
+import { bookingService, busyBlocksOf } from '../services/bookingService'
 import { branchService } from '../services/branchService'
 import { carName, carService } from '../services/carService'
 import { isInUse } from '../services/overdueRules'
@@ -34,7 +34,8 @@ export function HomePage() {
       userService.list(),
       branchService.list(),
     ])
-    const all = await bookingService.list()
+    // เฉพาะรายการที่ยังกันเวลารถ — ดึงครั้งเดียวแล้วคำนวณรถว่างทุกคันจากชุดนี้ (เดิมดึงทั้งตารางทีละคัน)
+    const all = await bookingService.listActive()
     // รายการถัดไป: เฉพาะรายการที่ผู้ใช้จองเอง
     const next = mine.find((b) => isInUse(b)) ?? mine.find((b) => b.status === 'upcoming')
     const now = Date.now()
@@ -42,7 +43,7 @@ export function HomePage() {
     const span = settings.dayEndHour - settings.dayStartHour
     const overdueIds = new Set(all.filter((b) => b.status === 'overdue').map((b) => b.carId))
     const availability = await Promise.all(
-      cars.filter((c) => c.status === 'available' && !overdueIds.has(c.id)).map(async (car) => ({ car, hours: freeHours(today, settings.dayStartHour, settings.dayEndHour, await bookingService.busyBlocks(car.id, today)) })),
+      cars.filter((c) => c.status === 'available' && !overdueIds.has(c.id)).map((car) => ({ car, hours: freeHours(today, settings.dayStartHour, settings.dayEndHour, busyBlocksOf(all, car.id, today, settings.bufferMinutes)) })),
     )
     availability.sort((a, b) => b.hours - a.hours)
     return { cars, next, mine, users, inUseIds, availability, span, today: new Date(), branches }
@@ -93,7 +94,7 @@ export function HomePage() {
               ซ่อมบำรุง <b className="num font-semibold text-ink">{maintenance}</b>
             </span>
           )}
-          <Link to="/fleet" className="flex items-center gap-1 font-medium text-brand">
+          <Link to="/fleet" className="-my-2.5 flex items-center gap-1 py-2.5 font-medium text-brand">
             <MapPin className="size-3.5" strokeWidth={1.8} />
             {branch?.name ?? 'ทุกสาขา'}
           </Link>

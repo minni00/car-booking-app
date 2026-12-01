@@ -11,5 +11,5 @@
     "skipLibCheck": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["jobs/overdue-sweep.ts"]
+  "include": ["jobs/overdue-sweep.ts", "jobs/mail-server.ts"]
 }

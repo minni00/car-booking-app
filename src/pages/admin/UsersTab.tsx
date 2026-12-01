@@ -94,7 +94,7 @@ export function UsersTab() {
             <MobileMeta
               items={[
                 ['แผนก', u.department],
-                ['โทรศัพท์', u.phone ? <a href={`tel:${u.phone}`} className="text-accent">{u.phone}</a> : '—'],
+                ['โทรศัพท์', u.phone ? <a href={`tel:${u.phone}`} className="-my-2 inline-block py-2 text-accent">{u.phone}</a> : '—'],
                 ['ล็อกอินล่าสุด', u.lastLoginAt ? fmtDateTime(u.lastLoginAt) : 'ยังไม่เคย'],
               ]}
             />

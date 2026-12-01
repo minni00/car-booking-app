@@ -13,7 +13,7 @@ import { PrivacyPage } from './pages/PrivacyPage'
 import { ProfilePage } from './pages/ProfilePage'
 import { TripPage } from './pages/TripPage'
 import { matchPath, useLocation } from './router'
-import { bookingService } from './services/bookingService'
+import { bookingService, SWEEP_IN_APP } from './services/bookingService'
 
 const AdminPage = lazy(() => import('./pages/admin/AdminPage'))
 
@@ -83,7 +83,8 @@ function Gate() {
   if (!user) return pathname === '/privacy' ? <PrivacyPage standalone /> : <LoginPage />
   return (
     <AppShell>
-      <OverdueWatcher />
+      {/* โหมด api: เซิร์ฟเวอร์ตรวจทุก 5 นาทีแทน — ไม่ต้องให้ทุกเครื่องยิงตรวจทุกนาที */}
+      {SWEEP_IN_APP && <OverdueWatcher />}
       <Routes />
     </AppShell>
   )

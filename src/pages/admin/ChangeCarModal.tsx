@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useCurrentUser } from '../../context/AuthContext'
 import { errorMessage, useToast } from '../../components/Toast'
 import { ErrorText, Button, Modal, Plate } from '../../components/ui'
 import { fmtRange } from '../../lib/date'
@@ -8,17 +9,18 @@ import { carName } from '../../services/carService'
 import type { Booking, Car } from '../../types'
 
 /**
- * แอดมิน: เปลี่ยนรถให้การจองที่ยังไม่เริ่มใช้รถ
- * แสดงเฉพาะรถที่เปิดจอง ที่นั่งพอ และไม่มีคิวชนในช่วงเวลาเดียวกัน — บันทึกผ่าน changeBookingCar (ตรวจซ้ำ + ส่งอีเมลแจ้งผู้จอง)
+ * แอดมิน / ผู้จอง (self): เปลี่ยนรถให้การจองที่ยังไม่เริ่มใช้รถ — ผู้จองเห็นเฉพาะรถในสาขาเดียวกัน
+ * แสดงเฉพาะรถที่เปิดจอง ที่นั่งพอ และไม่มีคิวชนในช่วงเวลาเดียวกัน — บันทึกผ่าน changeBookingCar (ตรวจซ้ำ + แจ้งผู้จองในแอป)
  */
-export function ChangeCarModal({ booking, cars, onClose }: { booking: Booking; cars: Car[]; onClose: () => void }) {
+export function ChangeCarModal({ booking, cars, onClose, self = false }: { booking: Booking; cars: Car[]; onClose: () => void; self?: boolean }) {
   const toast = useToast()
+  const user = useCurrentUser()
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const current = cars.find((c) => c.id === booking.carId)
 
   const { data: options } = useQuery(async () => {
-    const candidates = cars.filter((c) => c.id !== booking.carId && c.status === 'available' && c.seats >= booking.passengers)
+    const candidates = cars.filter((c) => c.id !== booking.carId && c.status === 'available' && c.seats >= booking.passengers && (!self || !current?.branchId || c.branchId === current.branchId))
     const checked = await Promise.all(candidates.map(async (c) => ({ car: c, conflict: await bookingService.findConflict(c.id, new Date(booking.start), new Date(booking.end), booking.id) })))
     return checked.filter((o) => !o.conflict).map((o) => o.car)
   }, [booking.id])
@@ -27,8 +29,8 @@ export function ChangeCarModal({ booking, cars, onClose }: { booking: Booking; c
     setBusy(car.id)
     setError(null)
     try {
-      await changeBookingCar(booking.id, car.id)
-      toast(`เปลี่ยนเป็น ${car.plate} แล้ว · ส่งอีเมลแจ้งผู้จองแล้ว`)
+      await changeBookingCar(booking.id, car.id, user.id)
+      toast(self ? `เปลี่ยนเป็น ${car.plate} แล้ว · ไปรับรถคันใหม่ที่ ${car.parkingSpot}` : `เปลี่ยนเป็น ${car.plate} แล้ว · แจ้งผู้จองในแอปแล้ว`)
       onClose()
     } catch (err) {
       setError(errorMessage(err))
@@ -47,7 +49,7 @@ export function ChangeCarModal({ booking, cars, onClose }: { booking: Booking; c
           · {fmtRange(booking.start, booking.end)} · ผู้โดยสาร {booking.passengers} คน
         </span>
       </div>
-      <p className="mb-3 text-[13px] text-muted">แสดงเฉพาะรถที่ว่างในช่วงเวลานี้และที่นั่งพอ</p>
+      <p className="mb-3 text-[13px] text-muted">แสดงเฉพาะรถที่ว่างในช่วงเวลานี้และที่นั่งพอ{self && ' ในสาขาเดียวกัน'}</p>
       {!options ? (
         <p className="py-6 text-center text-sm text-muted">กำลังตรวจรถว่าง…</p>
       ) : options.length ? (

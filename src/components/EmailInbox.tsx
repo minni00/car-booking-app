@@ -21,8 +21,8 @@ export function EmailInbox({ email }: { email: string }) {
 
   return (
     <div>
-      {config.dataSource === 'mock' && (
-        <p className="mb-3 text-[13px] text-muted">โหมดทดสอบ: ระบบสร้างอีเมลจริงแต่ยังไม่ส่งออก จะส่งจริงเมื่อเชื่อมต่อเซิร์ฟเวอร์</p>
+      {config.dataSource === 'mock' && !config.mailApiUrl && (
+        <p className="mb-3 text-[13px] text-muted">โหมดทดสอบ: ระบบสร้างอีเมลจริงแต่ยังไม่ส่งออก จะส่งจริงเมื่อเชื่อมต่อเซิร์ฟเวอร์ส่งเมล</p>
       )}
       {list.length ? (
         <ul className="divide-y divide-line border-y border-line">

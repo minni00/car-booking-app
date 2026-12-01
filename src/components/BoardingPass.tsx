@@ -4,6 +4,7 @@ import { carName } from '../services/carService'
 import { fmtOverdue, isInUse, overdueMs } from '../services/overdueRules'
 import type { Booking, Car, User } from '../types'
 import { CarImage } from './CarImage'
+import { CarWaitNotice } from './CarWaitNotice'
 import { Button, LinkButton } from './ui'
 
 /** ข้อความเวลาแบบสัมพัทธ์ เช่น "อีก 45 นาที", "พรุ่งนี้ 09:00" */
@@ -66,8 +67,10 @@ export function BoardingPass({ booking, car, driver, currentUserId }: { booking:
         {booking.destination?.label && <Item icon={MapPin} label="ปลายทาง" value={booking.destination.label.split(',')[0]} />}
       </dl>
 
+      {!inProgress && <CarWaitNotice booking={booking} className="mx-5 mt-4" />}
+
       <div className="p-5 pt-4">
-        {booking.bookedById === currentUserId ? (
+        {booking.bookedById === currentUserId || booking.driverId === currentUserId ? (
           <LinkButton to={`/trip/${booking.id}`} variant="accent" block size="lg" className="h-[52px] rounded-2xl text-base font-semibold">
             {inProgress ? 'ไปหน้าระหว่างขับขี่' : 'เริ่มใช้รถ'}
           </LinkButton>

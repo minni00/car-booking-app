@@ -1,5 +1,5 @@
 import { config } from '../config'
-import { DEMO_ADMIN_ID, DEMO_STAFF_ID, DEMO_USER_ID } from '../data/mockData'
+import { DEMO_ADMIN_ID, DEMO_FRIEND_ID, DEMO_STAFF_ID, DEMO_USER_ID } from '../data/mockData'
 import type { Role, Session, User } from '../types'
 import { db, setTokenProvider } from './dataSource'
 import { deviceService } from './deviceService'
@@ -112,6 +112,15 @@ export const authService = {
     const users = await db.list('users')
     const found = users.find((u) => u.id === preferred && u.role === role) ?? users.find((u) => u.role === role)
     if (!found) throw new Error('ไม่พบบัญชีทดลองของสิทธิ์นี้ กรุณารีเซ็ตข้อมูลทดลอง')
+    const user = await db.update('users', found.id, { lastLoginAt: new Date().toISOString() })
+    const session = await startSession(user, 'demo')
+    return { user, session, provisioned: false }
+  },
+
+  /** ทดลองเป็นเพื่อนร่วมงานที่ถูกจองรถให้ (ธนกร) — เห็นรายการ "สมชาย จองให้คุณ" และกดเริ่มใช้รถเองได้ */
+  async loginDemoFriend(): Promise<LoginResult> {
+    const found = await db.get('users', DEMO_FRIEND_ID)
+    if (!found) throw new Error('ไม่พบบัญชีทดลองนี้ กรุณารีเซ็ตข้อมูลทดลอง')
     const user = await db.update('users', found.id, { lastLoginAt: new Date().toISOString() })
     const session = await startSession(user, 'demo')
     return { user, session, provisioned: false }

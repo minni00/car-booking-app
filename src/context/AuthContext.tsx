@@ -15,6 +15,7 @@ interface AuthState {
   loginEntra: () => Promise<LoginResult>
   loginDemo: (role: Role) => Promise<LoginResult>
   loginDemoNewEmployee: () => Promise<LoginResult>
+  loginDemoFriend: () => Promise<LoginResult>
   logout: () => Promise<void>
 }
 
@@ -61,6 +62,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     loginEntra: async () => apply(await authService.loginWithEntra()),
     loginDemo: async (role) => apply(await authService.loginDemo(role)),
     loginDemoNewEmployee: async () => apply(await authService.loginDemoNewEmployee()),
+    loginDemoFriend: async () => apply(await authService.loginDemoFriend()),
     logout: async () => {
       await authService.logout()
       setUser(null)

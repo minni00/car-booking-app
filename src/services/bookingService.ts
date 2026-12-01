@@ -1,13 +1,22 @@
 import { config } from '../config'
 import { addMinutes, overlaps, parseDateKey } from '../lib/date'
-import type { Attachment, Booking, FuelMethod, GeoPoint, TripIssue } from '../types'
-import { db, newId } from './dataSource'
+import type { Attachment, Booking, Destination, FuelMethod, GeoPoint, TripIssue } from '../types'
+import { db, newId, type ListQuery } from './dataSource'
 import { notificationService, notifySafely } from './notificationService'
-import { isInUse, OVERDUE_DEFAULTS, runOverdueSweep, type OverdueAdapter } from './overdueRules'
+import { ACTIVE_STATUSES, isInUse, noShowSince, OVERDUE_DEFAULTS, planNoShows, runOverdueSweep, type OverdueAdapter } from './overdueRules'
 import { settingsService } from './settingsService'
 
-/** สถานะที่ยังกันเวลารถอยู่ (รอใช้ / กำลังใช้ / เกินกำหนดคืน) */
-export const ACTIVE_STATUSES: Booking['status'][] = ['upcoming', 'in_progress', 'overdue']
+export { ACTIVE_STATUSES }
+
+/** การจองที่ยังกันเวลารถอยู่ (ไม่ดึงประวัติ) — ทั้งหมด หรือเฉพาะรถคันเดียว */
+const listActive = (carId?: string) => db.list('bookings', { status: ACTIVE_STATUSES, carId })
+
+/**
+ * โหมด api: ให้ Scheduled Task ฝั่งเซิร์ฟเวอร์ (jobs/overdue-sweep.ts ทุก 5 นาที) ตรวจ No-Show/เกินเวลาที่เดียว
+ * ไม่ให้ทุกเครื่องที่เปิดแอปยิงตรวจซ้ำทุกนาที (ลดคำขอ/ค่าอ่านฐานข้อมูล และกันแจ้งเตือนซ้ำจากหลายเครื่อง)
+ * โหมด mock: ไม่มีเซิร์ฟเวอร์ → ตรวจในแอปเหมือนเดิม
+ */
+export const SWEEP_IN_APP = config.dataSource !== 'api'
 
 export interface BookingInput {
   carId: string
@@ -18,7 +27,7 @@ export interface BookingInput {
   start: string
   end: string
   pickupPin?: GeoPoint | null
-  destination?: GeoPoint | null
+  destination?: Destination | null
 }
 
 export interface BusyBlock {
@@ -38,6 +47,7 @@ export interface StartTripInput {
   photos: Attachment[]
   odometerPhoto?: Attachment | null
   issue?: TripIssue | null
+  note?: string
 }
 
 /** ตรวจรูปเลขไมล์ (บังคับ) และการแจ้งปัญหา (ถ้าแจ้ง ต้องมีรายละเอียดและรูป) */
@@ -62,6 +72,7 @@ export interface ReturnCarInput {
   photos: Attachment[]
   odometerPhoto?: Attachment | null
   issue?: TripIssue | null
+  note?: string
 }
 
 /**
@@ -75,18 +86,23 @@ function effectiveEnd(b: Booking, now = Date.now()): number {
   return b.status === 'in_progress' ? Math.max(end, now) : end
 }
 
-/** ตัดสิทธิ์ No-Show: ไม่มารับรถภายใน X นาทีหลังเวลาเริ่ม */
+/** ตัดสิทธิ์ No-Show (กติกาใน overdueRules.planNoShows) — ดึงเฉพาะรายการ active + ที่เพิ่งคืนรถ */
 async function sweepNoShows(): Promise<void> {
   const { noShowMinutes } = await settingsService.get()
   const now = Date.now()
-  const all = await db.list('bookings')
-  const late = all.filter((b) => b.status === 'upcoming' && now > addMinutes(b.start, noShowMinutes).getTime())
-  for (const b of late) await db.update('bookings', b.id, { status: 'no_show' })
+  const active = await listActive()
+  const since = noShowSince(active, noShowMinutes, now)
+  if (!since) return
+  const returned = await db.list('bookings', { status: 'completed', endAfter: since })
+  for (const id of planNoShows([...active, ...returned], noShowMinutes, now)) {
+    const cut = await db.update('bookings', id, { status: 'no_show' })
+    await notifySafely(() => notificationService.noShow(cut))
+  }
 }
 
 /** ตรวจการใช้รถเกินเวลา (ตรรกะกลางใน overdueRules) — ใช้ db ในแอป */
 const localOverdueAdapter: OverdueAdapter = {
-  listBookings: () => db.list('bookings'),
+  listBookings: () => listActive(),
   getSettings: () => settingsService.get(),
   async updateBooking(id, patch, expectStatus) {
     const cur = await db.get('bookings', id)
@@ -106,14 +122,22 @@ function sweepOverdue(): Promise<unknown> {
   return sweeping
 }
 
-async function sweep(): Promise<void> {
-  await sweepNoShows()
-  await sweepOverdue()
+/** ตรวจ No-Show + เกินเวลา ทีละรอบ — หลายหน้าโหลดพร้อมกันใช้รอบเดียวกัน (กันแจ้งเตือนซ้ำ) */
+let sweepRound: Promise<void> | null = null
+function sweep(): Promise<void> {
+  if (!SWEEP_IN_APP) return Promise.resolve()
+  sweepRound ??= (async () => {
+    await sweepNoShows()
+    await sweepOverdue()
+  })().finally(() => {
+    sweepRound = null
+  })
+  return sweepRound
 }
 
 async function findConflict(carId: string, start: Date, end: Date, excludeId?: string): Promise<Booking | undefined> {
   const { bufferMinutes } = await settingsService.get()
-  const all = await db.list('bookings')
+  const all = await listActive(carId)
   const buf = bufferMinutes * 60_000
   return all.find(
     (b) =>
@@ -144,9 +168,17 @@ export const bookingService = {
   /** ตรวจ No-Show + เกินกำหนดคืนรถ (เรียกเองได้ เช่น ตัวจับเวลาในแอป) */
   sweep,
 
-  async list(): Promise<Booking[]> {
+  /** ทุกรายการรวมประวัติ — ใช้เฉพาะหน้าที่ต้องดูประวัติจริง (รายงาน/ใบสั่งของแอดมิน) · หน้าอื่นใช้ listActive / listForUser */
+  async list(query?: ListQuery): Promise<Booking[]> {
     await sweep()
-    const all = await db.list('bookings')
+    const all = await db.list('bookings', query)
+    return all.sort((a, b) => a.start.localeCompare(b.start))
+  },
+
+  /** เฉพาะรายการที่ยังกันเวลารถ (รอใช้ / กำลังใช้ / เกินกำหนด) — ขนาดคงที่ ไม่โตตามประวัติ */
+  async listActive(carId?: string): Promise<Booking[]> {
+    await sweep()
+    const all = await listActive(carId)
     return all.sort((a, b) => a.start.localeCompare(b.start))
   },
 
@@ -155,10 +187,12 @@ export const bookingService = {
     return db.get('bookings', id)
   },
 
-  /** การจองของผู้ใช้ — เฉพาะรายการที่ผู้ใช้เป็นคนจองเอง (หน้าผู้ใช้แสดงเฉพาะของตัวเอง) */
+  /** การจองของผู้ใช้ — รายการที่จองเอง + รายการที่คนอื่นจองให้ (ผู้ใช้เป็นผู้ขับ) */
   async listForUser(userId: string): Promise<Booking[]> {
-    const all = await bookingService.list()
-    return all.filter((b) => b.bookedById === userId)
+    await sweep()
+    const [booked, driving] = await Promise.all([db.list('bookings', { bookedById: userId }), db.list('bookings', { driverId: userId })])
+    const byId = new Map([...booked, ...driving].map((b) => [b.id, b]))
+    return [...byId.values()].sort((a, b) => a.start.localeCompare(b.start))
   },
 
   /** รายการถัดไป: กำลังใช้อยู่ก่อน แล้วค่อยเป็นคิวที่ใกล้ที่สุด */
@@ -169,19 +203,8 @@ export const bookingService = {
 
   /** ช่วงที่ไม่ว่างของรถในวันที่เลือก (รวม Buffer) */
   async busyBlocks(carId: string, dateKey: string, excludeId?: string): Promise<BusyBlock[]> {
-    const { bufferMinutes } = await settingsService.get()
-    const buf = bufferMinutes * 60_000
-    const dayStart = parseDateKey(dateKey).getTime()
-    const dayEnd = dayStart + 86_400_000
-    const all = await bookingService.list()
-    return all
-      .filter((b) => b.carId === carId && b.id !== excludeId && ACTIVE_STATUSES.includes(b.status))
-      .map((b) => {
-        const start = new Date(b.start).getTime()
-        const end = effectiveEnd(b)
-        return { bookingId: b.id, start, end, blockedStart: start - buf, blockedEnd: end + buf, status: b.status, driverId: b.driverId }
-      })
-      .filter((b) => overlaps(b.blockedStart, b.blockedEnd, dayStart, dayEnd))
+    const [{ bufferMinutes }, active] = await Promise.all([settingsService.get(), bookingService.listActive(carId)])
+    return busyBlocksOf(active, carId, dateKey, bufferMinutes, excludeId)
   },
 
   async create(input: BookingInput): Promise<Booking> {
@@ -198,18 +221,23 @@ export const bookingService = {
     return booking
   },
 
-  async update(id: string, input: BookingInput): Promise<Booking> {
+  async update(id: string, input: BookingInput, editedById?: string): Promise<Booking> {
     const existing = await db.get('bookings', id)
     if (!existing) throw new Error('ไม่พบการจอง')
     if (existing.status !== 'upcoming') throw new Error('แก้ไขได้เฉพาะการจองที่ยังไม่เริ่มใช้รถ')
     await validate(input, id)
-    return db.update('bookings', id, { ...input, purpose: input.purpose.trim() })
+    const updated = await db.update('bookings', id, { ...input, purpose: input.purpose.trim() })
+    await notifySafely(() => notificationService.bookingUpdated(updated, existing, editedById))
+    return updated
   },
 
-  async cancel(id: string): Promise<Booking> {
+  /** ยกเลิก (ผู้จองหรือผู้ขับที่ถูกจองให้) → แจ้งทั้งสองฝ่ายในแอป */
+  async cancel(id: string, cancelledById?: string): Promise<Booking> {
     const existing = await db.get('bookings', id)
     if (existing?.status !== 'upcoming') throw new Error('ยกเลิกได้เฉพาะการจองที่ยังไม่เริ่มใช้รถ')
-    return db.update('bookings', id, { status: 'cancelled' })
+    const cancelled = await db.update('bookings', id, { status: 'cancelled' })
+    await notifySafely(() => notificationService.bookingCancelled(cancelled, cancelledById))
+    return cancelled
   },
 
   /** ขั้นที่ 1: เริ่มใช้รถ */
@@ -221,14 +249,13 @@ export const bookingService = {
     if (car.status !== 'available') throw new Error('รถคันนี้ถูกปิดซ่อมบำรุง กรุณาติดต่อแอดมิน')
     const earliest = addMinutes(b.start, -60).getTime()
     if (!config.testMode && Date.now() < earliest) throw new Error('เริ่มใช้รถได้ก่อนเวลาจองไม่เกิน 60 นาที')
-    const inUse = (await db.list('bookings')).find((x) => x.carId === b.carId && isInUse(x))
+    const inUse = (await listActive(b.carId)).find((x) => x.carId === b.carId && isInUse(x))
     if (inUse) throw new Error('รถคันนี้ยังไม่ถูกคืนจากผู้ใช้ก่อนหน้า')
     if (!Number.isFinite(input.mileage) || input.mileage < car.mileage) {
       throw new Error(`เลขไมล์เริ่มต้นต้องไม่น้อยกว่าเลขไมล์ล่าสุด (${car.mileage.toLocaleString('th-TH')} กม.)`)
     }
-    if (!input.gps) throw new Error('กรุณากดบันทึกตำแหน่งจุดขึ้นรถ')
     validateTripEvidence(input)
-    return db.update('bookings', id, {
+    const started = await db.update('bookings', id, {
       status: 'in_progress',
       actualStart: new Date().toISOString(),
       startMileage: input.mileage,
@@ -236,8 +263,23 @@ export const bookingService = {
       startPhotos: input.photos,
       startOdometerPhoto: input.odometerPhoto ?? null,
       startIssue: cleanIssue(input.issue),
+      startNote: input.note?.trim() || null,
       extensions: [],
     })
+    const issue = started.startIssue
+    if (issue) await notifySafely(() => notificationService.issueReported(started, 'start', issue))
+    return started
+  },
+
+  /** ระหว่างใช้รถ: แจ้งรถเสีย/มีปัญหา → แจ้งแอดมินทันที */
+  async reportProblem(id: string, issue: TripIssue): Promise<Booking> {
+    const b = await db.get('bookings', id)
+    if (!b || !isInUse(b)) throw new Error('แจ้งปัญหาได้เฉพาะรายการที่กำลังใช้งาน')
+    if (!issue.note.trim()) throw new Error('กรุณาระบุอาการหรือปัญหาที่พบ')
+    const entry = { note: issue.note.trim(), photos: issue.photos, at: new Date().toISOString() }
+    const updated = await db.update('bookings', id, { roadIssues: [...(b.roadIssues ?? []), entry] })
+    await notifySafely(() => notificationService.carProblem(updated, entry))
+    return updated
   },
 
   /** ขั้นที่ 2: ขอขยายเวลาคืนรถ (อนุมัติอัตโนมัติถ้าไม่ชนคิวถัดไป) */
@@ -262,7 +304,6 @@ export const bookingService = {
       ...(approved && b.status === 'overdue' ? { status: 'in_progress' as const, overdueSince: null, alerts: { ...b.alerts, lastOverdueAt: undefined, overdueCount: 0 } } : {}),
     })
     // อีเมลแจ้งอนุมัติขยายเวลาถึงผู้จอง
-    if (approved) await notifySafely(() => notificationService.extensionApproved(booking, b.end))
     return { booking, approved }
   },
 
@@ -276,11 +317,12 @@ export const bookingService = {
     }
     if (!input.parkingSpot.trim() || !input.keyLocation.trim()) throw new Error('กรุณาระบุชั้น/เสาจอด และจุดคืนกุญแจ')
     if (input.fuelMethod !== 'none' && !(input.fuelAmount && input.fuelAmount > 0)) throw new Error('กรุณาระบุยอดเติมน้ำมัน')
-    if (!input.gps) throw new Error('กรุณากดบันทึกตำแหน่งจุดคืนรถ')
     validateTripEvidence(input)
 
     const actualEnd = new Date()
     const late = Math.max(0, Math.floor((actualEnd.getTime() - new Date(b.end).getTime()) / 60_000))
+    // คืนเกินกำหนด → ต้องระบุเหตุผลในหมายเหตุ
+    if (actualEnd.getTime() > new Date(b.end).getTime() && !input.note?.trim()) throw new Error('คืนรถเกินเวลากำหนด กรุณาระบุเหตุผลในหมายเหตุ')
     const updated = await db.update('bookings', id, {
       status: 'completed',
       actualEnd: actualEnd.toISOString(),
@@ -297,18 +339,21 @@ export const bookingService = {
       endPhotos: input.photos,
       endOdometerPhoto: input.odometerPhoto ?? null,
       endIssue: cleanIssue(input.issue),
+      endNote: input.note?.trim() || null,
     })
     await db.update('cars', b.carId, {
       mileage: input.mileage,
       parkingSpot: input.parkingSpot.trim(),
       keyLocation: input.keyLocation.trim(),
     })
+    const issue = updated.endIssue
+    if (issue) await notifySafely(() => notificationService.issueReported(updated, 'return', issue))
     return updated
   },
 }
 
-/** แอดมิน: เปลี่ยนรถให้การจองที่ยังไม่เริ่ม (เช่น รถคันเดิมยังไม่ถูกคืน) — ตรวจคิวชนของรถคันใหม่ก่อน */
-export async function changeBookingCar(id: string, carId: string): Promise<Booking> {
+/** แอดมิน / ผู้จอง: เปลี่ยนรถให้การจองที่ยังไม่เริ่ม (เช่น รถคันเดิมยังไม่ถูกคืน) — ตรวจคิวชนของรถคันใหม่ก่อน */
+export async function changeBookingCar(id: string, carId: string, changedById?: string): Promise<Booking> {
   const b = await db.get('bookings', id)
   if (!b || b.status !== 'upcoming') throw new Error('เปลี่ยนรถได้เฉพาะการจองที่ยังไม่เริ่มใช้รถ')
   if (b.carId === carId) throw new Error('เป็นรถคันเดิมอยู่แล้ว')
@@ -319,8 +364,23 @@ export async function changeBookingCar(id: string, carId: string): Promise<Booki
   const conflict = await findConflict(carId, new Date(b.start), new Date(b.end), b.id)
   if (conflict) throw new Error('รถคันนี้มีคิวชนในช่วงเวลาเดียวกัน')
   const updated = await db.update('bookings', id, { carId, alerts: { ...b.alerts, delayWarnedAt: undefined, delayWarnedFor: undefined } })
-  await notifySafely(() => notificationService.carChanged(updated, b.carId))
+  await notifySafely(() => notificationService.carChanged(updated, b.carId, changedById))
   return updated
+}
+
+/** ช่วงที่ไม่ว่างของรถในวันที่เลือก จากรายการที่โหลดไว้แล้ว — หน้าแรกคำนวณทุกคันจากการดึงครั้งเดียว */
+export function busyBlocksOf(bookings: Booking[], carId: string, dateKey: string, bufferMinutes: number, excludeId?: string): BusyBlock[] {
+  const buf = bufferMinutes * 60_000
+  const dayStart = parseDateKey(dateKey).getTime()
+  const dayEnd = dayStart + 86_400_000
+  return bookings
+    .filter((b) => b.carId === carId && b.id !== excludeId && ACTIVE_STATUSES.includes(b.status))
+    .map((b) => {
+      const start = new Date(b.start).getTime()
+      const end = effectiveEnd(b)
+      return { bookingId: b.id, start, end, blockedStart: start - buf, blockedEnd: end + buf, status: b.status, driverId: b.driverId }
+    })
+    .filter((b) => overlaps(b.blockedStart, b.blockedEnd, dayStart, dayEnd))
 }
 
 export const distanceOf = (b: Booking) =>

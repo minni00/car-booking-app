@@ -50,7 +50,10 @@ export function CarsTab() {
   const { branches, branchId, all, scopeCars, scopeByCar, branchName } = useBranchScope()
 
   const { data, loading } = useQuery(async () => {
-    const [cars, bookings] = await Promise.all([carService.list(), bookingService.list()])
+    // รายการ active (กำลังใช้/เกินกำหนด) + รายการที่จบวันนี้ขึ้นไป (นับจำนวนวันนี้) — ไม่ดึงประวัติทั้งหมด
+    const todayStart = new Date(new Date().setHours(0, 0, 0, 0)).toISOString()
+    const [cars, active, recent] = await Promise.all([carService.list(), bookingService.listActive(), bookingService.list({ endAfter: todayStart })])
+    const bookings = [...new Map([...active, ...recent].map((b) => [b.id, b])).values()]
     return { cars, bookings }
   })
 

@@ -3,7 +3,7 @@ import type { Settings } from '../types'
 /** กติกาการใช้รถ (ค่าตัวเลขมาจากหน้าตั้งค่าของแอดมิน) */
 export function BookingRules({ settings }: { settings: Settings }) {
   const rules = [
-    { title: `No-Show ภายใน ${settings.noShowMinutes} นาที`, text: `ไม่เริ่มใช้รถภายใน ${settings.noShowMinutes} นาทีหลังเวลาจอง ระบบจะตัดสิทธิ์และปล่อยคิวให้ผู้อื่นอัตโนมัติ` },
+    { title: `No-Show ภายใน ${settings.noShowMinutes} นาที`, text: `ไม่เริ่มใช้รถภายใน ${settings.noShowMinutes} นาทีหลังเวลาจอง ระบบจะตัดสิทธิ์และปล่อยคิวให้ผู้อื่นอัตโนมัติ · ถ้าผู้ใช้ก่อนหน้ายังไม่คืนรถ จะยังไม่ตัดสิทธิ์ และเริ่มนับ ${settings.noShowMinutes} นาทีใหม่เมื่อรถถูกคืน` },
     settings.bufferMinutes > 0
       ? { title: `Buffer Time ${settings.bufferMinutes} นาที`, text: 'ระบบกันเวลาก่อน-หลังแต่ละคิวไว้สำหรับส่งมอบรถ คืนรถให้ตรงเวลา หากล่าช้าให้กดขอขยายเวลา' }
       : { title: 'คืนรถให้ตรงเวลา', text: 'คิวถัดไปเริ่มต่อได้ทันทีหลังเวลาคืนรถ หากล่าช้าให้กดขอขยายเวลา' },

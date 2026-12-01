@@ -15,8 +15,37 @@ export type Collections = { [K in keyof Seed]: Seed[K][number] }
 export type CollectionName = keyof Collections
 type Row<K extends CollectionName> = Collections[K]
 
+/**
+ * ตัวกรองตอนดึงรายการ — ให้ฐานข้อมูลกรองแทนการดึงทั้งตาราง (ลดค่า egress / ค่าอ่านฐานข้อมูล)
+ * - ฟิลด์อื่น ๆ: เท่ากับค่า (array = ค่าใดค่าหนึ่ง) เช่น { status: ['upcoming', 'in_progress'], carId: 'car-01' }
+ * - endAfter: เฉพาะแถวที่ end หรือ actualEnd ≥ เวลานี้ (ISO)
+ * HTTP: GET /bookings?status=upcoming,in_progress&carId=car-01&endAfter=2026-12-01T00:00:00.000Z
+ */
+export type ListQuery = { endAfter?: string } & Record<string, string | string[] | undefined>
+
+function matches(row: object, query?: ListQuery): boolean {
+  if (!query) return true
+  const r = row as Record<string, unknown>
+  for (const [key, want] of Object.entries(query)) {
+    if (want === undefined) continue
+    if (key === 'endAfter') {
+      const s = want as string
+      if (!((typeof r.end === 'string' && r.end >= s) || (typeof r.actualEnd === 'string' && r.actualEnd >= s))) return false
+    } else if (Array.isArray(want) ? !want.includes(r[key] as string) : r[key] !== want) return false
+  }
+  return true
+}
+
+function toSearch(query?: ListQuery): string {
+  if (!query) return ''
+  const p = new URLSearchParams()
+  for (const [key, v] of Object.entries(query)) if (v !== undefined) p.set(key, Array.isArray(v) ? v.join(',') : v)
+  const s = p.toString()
+  return s ? `?${s}` : ''
+}
+
 export interface DataSource {
-  list<K extends CollectionName>(collection: K): Promise<Row<K>[]>
+  list<K extends CollectionName>(collection: K, query?: ListQuery): Promise<Row<K>[]>
   get<K extends CollectionName>(collection: K, id: string): Promise<Row<K> | undefined>
   create<K extends CollectionName>(collection: K, item: Row<K>): Promise<Row<K>>
   update<K extends CollectionName>(collection: K, id: string, patch: Partial<Row<K>>): Promise<Row<K>>
@@ -161,9 +190,9 @@ function createLocalDataSource(): DataSource {
   const clone = <T,>(v: T): T => structuredClone(v)
 
   return {
-    async list(c) {
+    async list(c, query) {
       await tick()
-      return clone(table(c))
+      return clone(table(c).filter((r) => matches(r, query)))
     },
     async get(c, id) {
       await tick()
@@ -215,7 +244,39 @@ export function setTokenProvider(fn: () => Promise<string | null>): void {
   tokenProvider = fn
 }
 
+/**
+ * ตารางที่เปลี่ยนไม่บ่อย — แคชผลการอ่านไว้สั้น ๆ (หลายหน้าจอ/คอมโพเนนต์ขอพร้อมกันใช้ผลเดียว)
+ * การจองไม่แคช เพราะต้องสดเสมอ (ตรวจคิวชน) — ใช้แค่รวมคำขอที่ซ้ำกันขณะกำลังโหลด
+ */
+const CACHE_TTL_MS: Partial<Record<CollectionName, number>> = { cars: 60_000, users: 60_000, branches: 300_000, settings: 300_000 }
+
 function createHttpDataSource(baseUrl: string): DataSource {
+  const inflight = new Map<string, Promise<unknown>>()
+  const cache = new Map<string, { at: number; value: unknown }>()
+
+  /** GET: รวมคำขอ URL เดียวกันที่ยังโหลดไม่เสร็จ + แคชตามตาราง */
+  const read = <T,>(c: CollectionName, path: string): Promise<T> => {
+    const ttl = CACHE_TTL_MS[c] ?? 0
+    const hit = cache.get(path)
+    if (hit && Date.now() - hit.at < ttl) return Promise.resolve(structuredClone(hit.value) as T)
+    let p = inflight.get(path) as Promise<T> | undefined
+    if (!p) {
+      p = request<T>(path)
+        .then((value) => {
+          if (ttl) cache.set(path, { at: Date.now(), value })
+          return value
+        })
+        .finally(() => inflight.delete(path))
+      inflight.set(path, p)
+    }
+    return p.then((v) => structuredClone(v))
+  }
+
+  /** เขียนแล้วล้างแคชของตารางนั้น */
+  const invalidate = (c: CollectionName) => {
+    for (const key of cache.keys()) if (key === `/${c}` || key.startsWith(`/${c}/`) || key.startsWith(`/${c}?`)) cache.delete(key)
+  }
+
   const request = async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
     const token = await tokenProvider()
     const res = await fetch(`${baseUrl}${path}`, {
@@ -231,26 +292,30 @@ function createHttpDataSource(baseUrl: string): DataSource {
   }
 
   return {
-    list: (c) => request(`/${c}`),
+    // กรองซ้ำในแอปด้วย — ถ้า API ยังไม่รองรับตัวกรอง ผลลัพธ์ก็ยังถูกต้อง (เช่น การจองของฉันไม่ปนของคนอื่น)
+    list: async (c, query) => (await read<Row<typeof c>[]>(c, `/${c}${toSearch(query)}`)).filter((r) => matches(r, query)),
     async get(c, id) {
       try {
-        return await request(`/${c}/${encodeURIComponent(id)}`)
+        return await read(c, `/${c}/${encodeURIComponent(id)}`)
       } catch {
         return undefined
       }
     },
     async create(c, item) {
       const row = await request<Row<typeof c>>(`/${c}`, { method: 'POST', body: JSON.stringify(item) })
+      invalidate(c)
       emitChange(c)
       return row
     },
     async update(c, id, patch) {
       const row = await request<Row<typeof c>>(`/${c}/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) })
+      invalidate(c)
       emitChange(c)
       return row
     },
     async remove(c, id) {
       await request<void>(`/${c}/${encodeURIComponent(id)}`, { method: 'DELETE' })
+      invalidate(c)
       emitChange(c)
     },
   }

@@ -1,5 +1,31 @@
+import { config } from '../config'
 import type { Attachment } from '../types'
-import { newId } from './dataSource'
+import { getAuthToken, newId } from './dataSource'
+
+/**
+ * โหมด api: อัปโหลดไฟล์ตรงขึ้น Azure Blob Storage แล้วเก็บแค่ลิงก์ในฐานข้อมูล
+ * (ไม่เก็บรูปเป็น base64 ในรายการจอง — ฐานข้อมูลเล็กลงมาก และการดึงรายการไม่ต้องลากรูปมาด้วย)
+ *  POST {API}/files/upload-url  body { name, type, size }  →  { uploadUrl, url }
+ *   - uploadUrl: SAS URL สิทธิ์เขียนไฟล์เดียว อายุสั้น (เช่น 5 นาที)
+ *   - url: ลิงก์ที่ใช้แสดงไฟล์ (เช่น ผ่าน API หรือ SAS อ่านอย่างเดียว)
+ *  แล้ว PUT ไฟล์ไปที่ uploadUrl (x-ms-blob-type: BlockBlob) — ไฟล์ไม่ผ่านเซิร์ฟเวอร์ API จึงไม่เสียค่า compute/egress ของ API
+ */
+async function uploadToBlob(blob: Blob, name: string): Promise<string> {
+  const token = await getAuthToken()
+  const res = await fetch(`${config.apiBaseUrl}/files/upload-url`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify({ name, type: blob.type, size: blob.size }),
+  })
+  if (!res.ok) throw new Error('ขอสิทธิ์อัปโหลดไฟล์ไม่สำเร็จ กรุณาลองใหม่')
+  const { uploadUrl, url } = (await res.json()) as { uploadUrl: string; url: string }
+  const put = await fetch(uploadUrl, { method: 'PUT', headers: { 'x-ms-blob-type': 'BlockBlob', 'Content-Type': blob.type || 'application/octet-stream' }, body: blob })
+  if (!put.ok) throw new Error('อัปโหลดไฟล์ไม่สำเร็จ กรุณาลองใหม่')
+  return url
+}
+
+/** เก็บไฟล์: โหมด api → Blob Storage · โหมด mock → Data URL ในเครื่อง */
+const store = (blob: Blob, name: string) => (config.dataSource === 'api' ? uploadToBlob(blob, name) : readAsDataURL(blob))
 
 /**
  * จัดการไฟล์แนบ (Optional ทั้งหมด)
@@ -102,17 +128,17 @@ export const fileService = {
     if (!isImage && !isPdf) throw new Error('รองรับเฉพาะไฟล์รูปภาพหรือ PDF')
     if (isPdf && file.size > MAX_PDF_BYTES) throw new Error('ไฟล์ PDF ต้องไม่เกิน 2 MB ในโหมดทดสอบ')
 
-    // TODO(Azure): แทนที่ส่วนนี้ด้วยการอัปโหลดขึ้น Blob Storage ผ่าน SAS URL
     // รูปทุกไฟล์ถูกย่อก่อนเก็บ/อัปโหลดเสมอ (PDF เก็บตามเดิม จำกัดขนาด 2 MB)
     const { full, thumb } = isImage ? await compressImage(file) : { full: file as Blob, thumb: null }
-    const url = await readAsDataURL(full)
+    const name = isImage ? renameExt(file.name, full.type) : file.name
+    const [url, thumbUrl] = await Promise.all([store(full, name), thumb ? store(thumb, `thumb-${renameExt(file.name, thumb.type)}`) : Promise.resolve(undefined)])
     return {
       id: newId('file'),
-      name: isImage ? renameExt(file.name, full.type) : file.name,
+      name,
       type: full.type || file.type,
       size: full.size,
       url,
-      ...(thumb ? { thumbUrl: await readAsDataURL(thumb) } : {}),
+      ...(thumbUrl ? { thumbUrl } : {}),
       uploadedAt: new Date().toISOString(),
     }
   },

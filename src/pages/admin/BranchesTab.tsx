@@ -23,7 +23,7 @@ export function BranchesTab() {
   const [exportOpen, setExportOpen] = useState(false)
 
   const { data, loading } = useQuery(async () => {
-    const [branches, cars, bookings] = await Promise.all([branchService.list(), carService.list(), bookingService.list()])
+    const [branches, cars, bookings] = await Promise.all([branchService.list(), carService.list(), bookingService.listActive()])
     return { branches, cars, bookings }
   })
 
