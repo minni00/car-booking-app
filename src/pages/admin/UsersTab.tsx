@@ -1,4 +1,4 @@
-import { FileSpreadsheet, Pencil, Search, UserPlus } from 'lucide-react'
+import { Pencil, Search, UserPlus } from 'lucide-react'
 import { useState } from 'react'
 import { errorMessage, useToast } from '../../components/Toast'
 import { Badge, Button, ErrorText, Field, Input, Loading, Modal, Segmented, Select } from '../../components/ui'
@@ -10,7 +10,7 @@ import { useQuery } from '../../lib/useQuery'
 import { ROLE_LABEL } from '../../services/roles'
 import { userService, type UserInput } from '../../services/userService'
 import type { Role, User } from '../../types'
-import { DeleteButton, ExportPreviewModal, MobileCard, MobileMeta, Table, Td, Toolbar } from './shared'
+import { DeleteButton, ExportButton, ExportPreviewModal, MobileActions, MobileCard, Table, Td } from './shared'
 
 export function UsersTab() {
   const me = useCurrentUser()
@@ -57,22 +57,22 @@ export function UsersTab() {
 
   return (
     <div>
-      <Toolbar>
-        <div className="relative sm:w-80">
+      {/* ค้นหา + ส่งออก + เพิ่ม ในแถวเดียว (มือถือปุ่มเหลือไอคอน) */}
+      <div className="mb-3 flex items-center gap-2 md:mb-4">
+        <div className="relative min-w-0 flex-1 sm:max-w-80">
           <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" />
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหาชื่อ อีเมล แผนก" className="pl-9" />
+          <Input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหาชื่อ อีเมล แผนก" aria-label="ค้นหารายชื่อ" className="pl-9" />
         </div>
-        <div className="flex gap-2">
-          <Button variant="secondary" icon={FileSpreadsheet} onClick={() => setExportOpen(true)} disabled={!users.length}>
-            Export Excel
-          </Button>
-          <Button icon={UserPlus} onClick={() => setEditing('new')}>
-            เพิ่มรายชื่อ / แอดมิน
+        <div className="ml-auto flex shrink-0 gap-2">
+          <ExportButton onClick={() => setExportOpen(true)} disabled={!users.length} />
+          <Button icon={UserPlus} onClick={() => setEditing('new')} aria-label="เพิ่มรายชื่อ" className="max-md:w-11 max-md:gap-0 max-md:px-0">
+            <span className="max-md:sr-only">เพิ่มรายชื่อ / แอดมิน</span>
           </Button>
         </div>
-      </Toolbar>
-      <p className="mb-3 text-sm text-muted">
-        ทั้งหมด {visible.length} คน · {isSystemAdmin && <>ผู้ดูแล {visible.filter((u) => u.role === 'system_admin').length} · </>}แอดมิน {visible.filter((u) => u.role === 'admin').length} · พนักงานใหม่ที่ล็อกอิน Entra ครั้งแรกจะเป็นสิทธิ์พนักงานเสมอ{isSystemAdmin ? '' : ' · ตั้งเป็นผู้ดูแลได้เฉพาะผู้ดูแล'}
+      </div>
+      <p className="mb-3 text-[13px] text-muted md:text-sm">
+        ทั้งหมด {visible.length} คน · {isSystemAdmin && <>ผู้ดูแล {visible.filter((u) => u.role === 'system_admin').length} · </>}แอดมิน {visible.filter((u) => u.role === 'admin').length}
+        <span className="max-md:hidden"> · พนักงานใหม่ที่ล็อกอิน Entra ครั้งแรกจะเป็นสิทธิ์พนักงานเสมอ{isSystemAdmin ? '' : ' · ตั้งเป็นผู้ดูแลได้เฉพาะผู้ดูแล'}</span>
       </p>
 
       <Table
@@ -80,32 +80,30 @@ export function UsersTab() {
         empty={!users.length}
         mobile={users.map((u) => (
           <MobileCard key={u.id}>
-            <div className="flex items-center gap-3">
-              <span className="grid size-10 shrink-0 place-items-center rounded-full bg-brand text-sm font-semibold text-white">{initials(u.name)}</span>
+            <div className="flex items-start gap-3">
+              <span className="grid size-9 shrink-0 place-items-center rounded-full bg-brand text-[13px] font-semibold text-white">{initials(u.name)}</span>
               <div className="min-w-0 flex-1">
-                <p className="flex flex-wrap items-center gap-1.5 font-semibold">
+                <p className="flex flex-wrap items-center gap-1.5 leading-snug font-semibold">
                   {u.name}
                   {u.id === me.id && <Badge>คุณ</Badge>}
                   {u.entraOid && <Badge tone="blue">Entra</Badge>}
                 </p>
-                <p className="truncate text-sm text-muted">{u.email}</p>
+                <p className="truncate text-[13px] text-muted">{u.email}</p>
+                <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-[12.5px] text-muted">
+                  <span>{u.department || 'ไม่ระบุแผนก'}</span>
+                  {u.phone && <>· <a href={`tel:${u.phone}`} className="num -my-2 inline-block py-2 font-medium text-brand">{u.phone}</a></>}
+                </p>
+                {u.lastLoginAt && <p className="text-[12px] text-muted">ล็อกอินล่าสุด <span className="num">{fmtDateTime(u.lastLoginAt)}</span></p>}
               </div>
             </div>
-            <MobileMeta
-              items={[
-                ['แผนก', u.department],
-                ['โทรศัพท์', u.phone ? <a href={`tel:${u.phone}`} className="-my-2 inline-block py-2 text-accent">{u.phone}</a> : '—'],
-                ['ล็อกอินล่าสุด', u.lastLoginAt ? fmtDateTime(u.lastLoginAt) : 'ยังไม่เคย'],
-              ]}
-            />
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
+            <MobileActions>
               {canEdit(u) ? (
                 <Segmented size="sm" value={u.role} onChange={(r) => void setRole(u, r)} options={roleOptions} />
               ) : (
                 <RoleBadge role={u.role} />
               )}
-              {canEdit(u) && <div className="flex items-center gap-1"><Button size="sm" variant="secondary" icon={Pencil} onClick={() => setEditing(u)}>แก้ไข</Button>{u.id !== me.id && <DeleteButton itemLabel={`${u.name} · ${u.email}`} title="ลบรายชื่อนี้?" detail="ผู้ใช้จะถูกลบออกจากระบบและออกจากระบบทุกอุปกรณ์ ประวัติการใช้รถเดิมยังเก็บไว้ ไม่สามารถกู้คืนได้" successMessage="ลบรายชื่อแล้ว" onConfirm={() => userService.remove(u.id, me.id)} />}</div>}
-            </div>
+              {canEdit(u) && <div className="flex items-center gap-1"><Button size="sm" variant="secondary" icon={Pencil} onClick={() => setEditing(u)} aria-label="แก้ไข" className="max-[379px]:size-9 max-[379px]:gap-0 max-[379px]:px-0"><span className="max-[379px]:sr-only">แก้ไข</span></Button>{u.id !== me.id && <DeleteButton itemLabel={`${u.name} · ${u.email}`} title="ลบรายชื่อนี้?" detail="ผู้ใช้จะถูกลบออกจากระบบและออกจากระบบทุกอุปกรณ์ ประวัติการใช้รถเดิมยังเก็บไว้ ไม่สามารถกู้คืนได้" successMessage="ลบรายชื่อแล้ว" onConfirm={() => userService.remove(u.id, me.id)} />}</div>}
+            </MobileActions>
           </MobileCard>
         ))}
       >

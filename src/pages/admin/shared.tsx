@@ -101,20 +101,39 @@ export function ExportPreviewModal({ open, onClose, filename, headers, rows, onC
 
 /** การ์ด 1 แถวสำหรับมือถือ / iPad */
 export function MobileCard({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cn('rounded-2xl border border-line bg-white p-4', className)}>{children}</div>
+  return <div className={cn('rounded-2xl border border-line bg-white px-4 py-3.5', className)}>{children}</div>
 }
 
-/** คู่ป้ายกำกับ-ค่า ในการ์ดมือถือ (ข้อความยาวขึ้นบรรทัดใหม่ได้ ไม่ถูกตัดทิ้ง) */
+/**
+ * คู่ป้ายกำกับ-ค่า ในการ์ดมือถือ — ป้ายเล็กซ้าย ค่าขวา บรรทัดละคู่ (ข้อความยาวขึ้นบรรทัดใหม่ได้)
+ * ค่าที่ว่าง ('' / '—' / null) ไม่แสดง เพื่อไม่ให้การ์ดยาวโดยไม่จำเป็น
+ */
 export function MobileMeta({ items }: { items: Array<[string, ReactNode]> }) {
+  const shown = items.filter(([, v]) => v !== null && v !== undefined && v !== '' && v !== '—' && v !== '-')
+  if (!shown.length) return null
   return (
-    <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2.5 text-sm">
-      {items.map(([label, value]) => (
-        <div key={label} className="min-w-0">
-          <dt className="text-xs text-muted">{label}</dt>
-          <dd className="mt-0.5 leading-snug font-medium break-words">{value}</dd>
+    <dl className="mt-2.5 space-y-1 text-[13px]">
+      {shown.map(([label, value]) => (
+        <div key={label} className="flex min-w-0 items-baseline gap-3">
+          <dt className="w-[5.5rem] shrink-0 text-muted">{label}</dt>
+          <dd className="min-w-0 flex-1 leading-snug font-medium break-words">{value}</dd>
         </div>
       ))}
     </dl>
+  )
+}
+
+/** แถวปุ่มท้ายการ์ดมือถือ */
+export function MobileActions({ children, className }: { children: ReactNode; className?: string }) {
+  return <div className={cn('mt-3 flex items-center justify-between gap-2 border-t border-line pt-2.5', className)}>{children}</div>
+}
+
+/** ปุ่ม Export Excel — มือถือเหลือไอคอน (ประหยัดที่) · จอใหญ่มีข้อความ */
+export function ExportButton({ onClick, disabled, className }: { onClick: () => void; disabled?: boolean; className?: string }) {
+  return (
+    <Button variant="secondary" icon={FileSpreadsheet} onClick={onClick} disabled={disabled} aria-label="Export Excel" title="Export Excel" className={cn('shrink-0 max-md:w-11 max-md:gap-0 max-md:px-0', className)}>
+      <span className="max-md:sr-only">Export Excel</span>
+    </Button>
   )
 }
 
@@ -150,8 +169,8 @@ export function DeleteButton({ itemLabel, title = 'ลบรายการน�
 
   return (
     <>
-      <Button size="sm" variant="ghost" icon={Trash2} onClick={() => setOpen(true)} className="text-red-600 hover:bg-red-50">
-        ลบ
+      <Button size="sm" variant="ghost" icon={Trash2} onClick={() => setOpen(true)} aria-label="ลบ" className="text-red-600 hover:bg-red-50 max-md:size-9 max-md:gap-0 max-md:px-0">
+        <span className="max-md:sr-only">ลบ</span>
       </Button>
       <Modal
         open={open}

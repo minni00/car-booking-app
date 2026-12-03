@@ -1,5 +1,127 @@
 @import "tailwindcss";
 
+/*
+ * แนวนอนบนจอสัมผัส (html.tl): แสดงแอปเป็นกรอบขนาดแนวตั้งกลางจอ
+ * → จุดเปลี่ยนเลย์เอาต์ (sm/md/lg/…) ต้องอิงความกว้าง "กรอบ" ไม่ใช่ความกว้างจอ
+ *   สคริปต์ใน index.html ใส่ class bp-* ตามความกว้างกรอบ · ปกติ (ไม่ใช่ .tl) ใช้ media query ตามเดิม
+ */
+@custom-variant sm {
+  @media (width >= 40rem) {
+    html:not(.tl) & {
+      @slot;
+    }
+  }
+  html.tl.bp-sm & {
+    @slot;
+  }
+}
+@custom-variant max-sm {
+  @media (width < 40rem) {
+    html:not(.tl) & {
+      @slot;
+    }
+  }
+  html.tl:not(.bp-sm) & {
+    @slot;
+  }
+}
+@custom-variant md {
+  @media (width >= 48rem) {
+    html:not(.tl) & {
+      @slot;
+    }
+  }
+  html.tl.bp-md & {
+    @slot;
+  }
+}
+@custom-variant max-md {
+  @media (width < 48rem) {
+    html:not(.tl) & {
+      @slot;
+    }
+  }
+  html.tl:not(.bp-md) & {
+    @slot;
+  }
+}
+@custom-variant lg {
+  @media (width >= 64rem) {
+    html:not(.tl) & {
+      @slot;
+    }
+  }
+  html.tl.bp-lg & {
+    @slot;
+  }
+}
+@custom-variant max-lg {
+  @media (width < 64rem) {
+    html:not(.tl) & {
+      @slot;
+    }
+  }
+  html.tl:not(.bp-lg) & {
+    @slot;
+  }
+}
+@custom-variant xl {
+  @media (width >= 80rem) {
+    html:not(.tl) & {
+      @slot;
+    }
+  }
+  html.tl.bp-xl & {
+    @slot;
+  }
+}
+@custom-variant max-xl {
+  @media (width < 80rem) {
+    html:not(.tl) & {
+      @slot;
+    }
+  }
+  html.tl:not(.bp-xl) & {
+    @slot;
+  }
+}
+@custom-variant 2xl {
+  @media (width >= 96rem) {
+    html:not(.tl) & {
+      @slot;
+    }
+  }
+  html.tl.bp-2xl & {
+    @slot;
+  }
+}
+@custom-variant max-2xl {
+  @media (width < 96rem) {
+    html:not(.tl) & {
+      @slot;
+    }
+  }
+  html.tl:not(.bp-2xl) & {
+    @slot;
+  }
+}
+
+/*
+ * หน้าตาแบบแอป vs แบบเว็บ — ดูทั้งความกว้างจอและชนิดอุปกรณ์
+ * web: จอ ≥768px และใช้เมาส์ (คอม / โน้ตบุ๊ก) → เมนูด้านบน
+ * app: จอ <768px หรือจอสัมผัสไม่มีเมาส์ (มือถือ / iPad / แท็บเล็ต ทุกขนาด) → เมนูล่างแบบแอป
+ * สองกลุ่มนี้ไม่ทับกัน จึงไม่มีปัญหาลำดับ CSS
+ */
+@custom-variant web (@media (min-width: 48rem) and (hover: hover));
+@custom-variant app {
+  @media (max-width: 47.98rem) {
+    @slot;
+  }
+  @media (hover: none) {
+    @slot;
+  }
+}
+
 /* ---------- FleetGo theme: Clean Light · Editorial ---------- */
 @theme {
   --font-sans: "IBM Plex Sans Thai", "IBM Plex Sans", system-ui, "Segoe UI", sans-serif;
@@ -98,4 +220,71 @@
 .leaflet-container {
   font-family: var(--font-sans);
   z-index: 0;
+}
+
+
+/*
+ * ขนาดบน iPad / แท็บเล็ต: ขยายทั้งหน้า 20% ด้วย viewport (สคริปต์ใน index.html)
+ * ส่วนนี้คือทางสำรองสำหรับ WebView ที่ไม่รองรับการตั้งความกว้าง viewport (แอป Android บนแท็บเล็ต) → ใช้ CSS zoom
+ * ความสูงที่อิงจอ (dvh) ถูกขยายตามด้วย → หารกลับ ไม่ให้หน้าต่างล้นจอ
+ */
+.tablet-zoom body {
+  zoom: 1.2;
+  min-height: calc(100dvh / 1.2);
+}
+.tablet-zoom .min-h-dvh {
+  min-height: calc(100dvh / 1.2);
+}
+.tablet-zoom .max-h-\[92dvh\] {
+  max-height: calc(92dvh / 1.2);
+}
+.tablet-zoom .max-h-\[55dvh\] {
+  max-height: calc(55dvh / 1.2);
+}
+.tablet-zoom .max-h-\[min\(60dvh\,440px\)\] {
+  max-height: min(calc(60dvh / 1.2), 440px);
+}
+
+/*
+ * แนวนอนบนจอสัมผัส (html.tl — สคริปต์ใน index.html): แบบแอป Shopee
+ * ย่อหน้าจอแนวตั้งทั้งหน้า (กว้าง --app-w × สูง --app-h) ให้พอดีความสูงจอ เห็นรายการเท่าแนวตั้ง ด้านข้างเป็นพื้นเทา
+ * - #frame ใช้ transform → แถบที่ลอยติดจอ (เมนูล่าง ฯลฯ) อยู่ในกรอบเอง
+ * - #root เป็นตัวเลื่อนหน้าแทน window
+ * - ความสูงที่อิงจอ (dvh) → อิงความสูงหน้าแนวตั้งแทน
+ */
+html.tl,
+html.tl body {
+  height: 100%;
+  overflow: hidden;
+  background: #e8ecf2;
+}
+html.tl #frame {
+  position: fixed;
+  top: 0;
+  left: 50%;
+  width: var(--app-w, 390px);
+  height: var(--app-h, 844px);
+  transform: translateX(-50%) scale(var(--frame-scale, 1));
+  transform-origin: top center;
+  overflow: hidden;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgb(11 31 58 / 0.06), 0 12px 40px rgb(11 31 58 / 0.1);
+}
+html.tl #root {
+  height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+html.tl .min-h-dvh {
+  min-height: var(--app-h, 844px);
+}
+html.tl .max-h-\[92dvh\] {
+  max-height: calc(var(--app-h, 844px) * 0.92);
+}
+html.tl .max-h-\[55dvh\] {
+  max-height: calc(var(--app-h, 844px) * 0.55);
+}
+html.tl .max-h-\[min\(60dvh\,440px\)\] {
+  max-height: min(calc(var(--app-h, 844px) * 0.6), 440px);
 }

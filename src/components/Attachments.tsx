@@ -1,10 +1,9 @@
-import { Camera, Eye, FileText, Gauge, Loader2, Paperclip, Plus, Trash2 } from 'lucide-react'
-import { useId, useState, type ReactNode } from 'react'
+import { Camera, Eye, FileText, Gauge, Loader2, Paperclip, Plus, Trash2, X } from 'lucide-react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
 import { fmtBytes, cn } from '../lib/format'
 import { fileService } from '../services/fileService'
 import type { Attachment } from '../types'
 import { errorMessage } from './Toast'
-import { Modal } from './ui'
 
 interface AttachmentInputProps {
   value: Attachment | null | undefined
@@ -94,14 +93,46 @@ export function AttachmentViewer({ attachment, children, className, title }: { a
       <button type="button" onClick={() => setOpen(true)} className={cn('inline-flex cursor-zoom-in items-center', className)} aria-label={label}>
         {children ?? <AttachmentThumb attachment={attachment} className="size-12" />}
       </button>
-      <Modal open={open} onClose={() => setOpen(false)} title={title ?? attachment.name} size="lg">
-        {fileService.isImage(attachment) ? (
-          <img src={attachment.url} alt={attachment.name} className="mx-auto max-h-[70dvh] max-w-full object-contain" />
-        ) : (
-          <iframe src={attachment.url} title={attachment.name} className="h-[70dvh] w-full rounded-lg border border-line" />
-        )}
-      </Modal>
+      {open && <Lightbox attachment={attachment} title={title ?? attachment.name} onClose={() => setOpen(false)} />}
     </>
+  )
+}
+
+/** ดูรูป/ไฟล์เต็มจอ พื้นเข้ม รูปอยู่กลางจอ (แบบแกลเลอรี) — แตะพื้นหลัง / ปุ่ม X / Esc เพื่อปิด */
+function Lightbox({ attachment, title, onClose }: { attachment: Attachment; title: string; onClose: () => void }) {
+  useEffect(() => {
+    // capture + stopPropagation: Esc ปิดเฉพาะรูป ไม่ปิดหน้าต่างที่เปิดอยู่ข้างหลัง
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.stopPropagation()
+      onClose()
+    }
+    document.addEventListener('keydown', onKey, true)
+    const prev = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.removeEventListener('keydown', onKey, true)
+      document.body.style.overflow = prev
+    }
+  }, [onClose])
+  const image = fileService.isImage(attachment)
+
+  return (
+    <div className="fixed inset-0 z-[60] flex flex-col bg-black/95 pb-safe backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => { e.stopPropagation(); onClose() }}>
+      <div className="absolute inset-x-0 top-0 z-10 flex items-center gap-3 bg-gradient-to-b from-black/60 to-transparent pt-safe pr-2 pl-5 text-white">
+        <p className="min-w-0 flex-1 truncate py-2 text-[15px] font-medium">{title}</p>
+        <button type="button" onClick={(e) => { e.stopPropagation(); onClose() }} className="grid size-11 shrink-0 place-items-center rounded-full text-white/90 hover:bg-white/10 active:bg-white/15" aria-label="ปิด">
+          <X className="size-6" strokeWidth={1.75} />
+        </button>
+      </div>
+      <div className="flex min-h-0 flex-1 items-center justify-center px-3 pt-[calc(3.75rem+max(env(safe-area-inset-top,0px),var(--safe-area-inset-top,0px)))] pb-14 md:px-8">
+        {image ? (
+          <img src={attachment.url} alt={attachment.name} onClick={(e) => e.stopPropagation()} className="max-h-full max-w-full rounded-md object-contain select-none" />
+        ) : (
+          <iframe src={attachment.url} title={attachment.name} onClick={(e) => e.stopPropagation()} className="h-full w-full max-w-4xl rounded-lg bg-white" />
+        )}
+      </div>
+    </div>
   )
 }
 
@@ -140,7 +171,7 @@ export function PhotoSlots({ value, onChange, labels, required }: { value: Attac
             <div key={label} className="relative">
               <label htmlFor={inputId} className={cn('flex aspect-[4/3] cursor-pointer flex-col items-center justify-center gap-1.5 overflow-hidden rounded-xl border text-xs text-muted transition', a ? 'border-line' : 'border-dashed border-ink/20 bg-paper/60 hover:border-accent hover:text-accent')}>
                 {a ? (
-                  <img src={fileService.thumbOf(a)} alt={label} decoding="async" className="size-full object-cover" />
+                  <img src={fileService.thumbOf(a)} alt={label} loading="lazy" decoding="async" className="size-full object-cover" />
                 ) : busy === i ? (
                   <Loader2 className="size-5 animate-spin" />
                 ) : (
@@ -211,7 +242,7 @@ export function PhotoInput({ value, onChange, label, placeholder }: { value: Att
       <div className="relative">
         <label htmlFor={id} className={cn('flex h-36 cursor-pointer flex-col items-center justify-center gap-1.5 overflow-hidden rounded-xl border text-sm text-muted transition sm:h-44', value ? 'border-line' : 'border-dashed border-ink/25 bg-paper/60 hover:border-accent hover:text-accent')}>
           {value ? (
-            <img src={value.url} alt={label} className="size-full object-cover" />
+            <img src={fileService.thumbOf(value)} alt={label} decoding="async" className="size-full object-cover" />
           ) : busy ? (
             <Loader2 className="size-5 animate-spin" />
           ) : (
@@ -257,7 +288,7 @@ export function MultiPhotoInput({ value, onChange, max = 4 }: { value: Attachmen
       <div className="grid grid-cols-4 gap-2">
         {value.map((a, i) => (
           <div key={a.id} className="relative aspect-square overflow-hidden rounded-lg border border-line">
-            <img src={fileService.thumbOf(a)} alt={`รูปที่ ${i + 1}`} decoding="async" className="size-full object-cover" />
+            <img src={fileService.thumbOf(a)} alt={`รูปที่ ${i + 1}`} loading="lazy" decoding="async" className="size-full object-cover" />
             <AttachmentViewer attachment={a} title={`ดูรูปที่ ${i + 1}`} className="absolute top-1 left-1 z-10 grid size-7 place-items-center rounded-full bg-white/90 text-brand shadow">
               <Eye className="size-3.5" />
             </AttachmentViewer>

@@ -12,7 +12,19 @@ export function useQuery<T>(fn: () => Promise<T>, deps: unknown[] = []) {
   const [state, setState] = useState<QueryState<T>>({ data: undefined, loading: true, error: null })
   const [version, setVersion] = useState(0)
 
-  useEffect(() => subscribe(() => setVersion((v) => v + 1)), [])
+  // การบันทึก 1 ครั้งมักเขียนหลายแถวติดกัน (เช่น การจอง + แจ้งเตือนผู้รับแต่ละคน)
+  // รวมเป็นการโหลดใหม่รอบเดียว — ไม่ยิง API ซ้ำทุกแถวที่เขียน
+  useEffect(() => {
+    let t: ReturnType<typeof setTimeout> | undefined
+    const unsub = subscribe(() => {
+      clearTimeout(t)
+      t = setTimeout(() => setVersion((v) => v + 1), 150)
+    })
+    return () => {
+      clearTimeout(t)
+      unsub()
+    }
+  }, [])
 
   useEffect(() => {
     let alive = true

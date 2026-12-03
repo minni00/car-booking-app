@@ -1,4 +1,4 @@
-import { CarFront, Hourglass, Phone } from 'lucide-react'
+import { CarFront, Hourglass, Mail } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useCurrentUser } from '../context/AuthContext'
 import { fmtTime } from '../lib/date'
@@ -97,9 +97,9 @@ function Notice({ booking, className }: { booking: Booking; className?: string }
             <span className="font-medium text-ink">{name}</span> ยังใช้อยู่ · เกินเวลาคืน <span className="num font-medium text-ink">{fmtOverdue(overdueMs(blocker))}</span>
           </p>
           <p className="text-[12px] leading-relaxed text-muted">ระหว่างรอไม่ถูกตัดสิทธิ์ · รถคืนแล้ว เริ่มใช้รถภายใน {data.noShow} นาที</p>
-          {driver?.phone && (
-            <a href={`tel:${driver.phone.replace(/[^d+]/g, '')}`} className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-2 text-[13px] font-semibold whitespace-nowrap text-brand ring-1 ring-brand/15 hover:bg-brand-soft">
-              <Phone className="size-3.5" strokeWidth={2.2} /> โทร <span className="num">{driver.phone}</span>
+          {driver?.email && (
+            <a href={`mailto:${driver.email}`} className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-2 text-[13px] font-semibold whitespace-nowrap text-brand ring-1 ring-brand/15 hover:bg-brand-soft">
+              <Mail className="size-3.5" strokeWidth={2.2} /> อีเมล <span>{driver.email}</span>
             </a>
           )}
         </div>

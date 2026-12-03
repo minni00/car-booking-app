@@ -1,0 +1,17 @@
+{
+  "indexingMode": "consistent",
+  "automatic": true,
+  "includedPaths": [
+    {
+      "path": "/carId/?"
+    },
+    {
+      "path": "/status/?"
+    }
+  ],
+  "excludedPaths": [
+    {
+      "path": "/*"
+    }
+  ]
+}

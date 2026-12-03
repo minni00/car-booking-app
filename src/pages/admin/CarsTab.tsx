@@ -1,4 +1,4 @@
-import { CalendarCheck, CarFront, CircleCheck, FileSpreadsheet, Pencil, Plus, Route, Wrench } from 'lucide-react'
+import { CalendarCheck, CarFront, CircleCheck, MapPin, Pencil, Plus, Route, Wrench } from 'lucide-react'
 import { useState } from 'react'
 import { AttachmentInput } from '../../components/Attachments'
 import { CarImage } from '../../components/CarImage'
@@ -14,7 +14,7 @@ import { carName, carService, type CarInput } from '../../services/carService'
 import { isInUse } from '../../services/overdueRules'
 import type { Branch, Car, FuelType } from '../../types'
 import { useBranchScope } from './branchScope'
-import { DeleteButton, ExportPreviewModal, MobileCard, MobileMeta, Table, Td } from './shared'
+import { DeleteButton, ExportButton, ExportPreviewModal, MobileActions, MobileCard, Table, Td } from './shared'
 
 const FUELS: FuelType[] = ['เบนซิน', 'ดีเซล', 'ไฮบริด', 'ไฟฟ้า']
 
@@ -104,8 +104,8 @@ export function CarsTab() {
 
   return (
     <div>
-      {/* สถิติ: มือถือ 2 คอลัมน์ (ช่องสุดท้ายเต็มความกว้าง) / iPad+ 5 คอลัมน์แถวเดียว */}
-      <div className="mb-6 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-line md:mb-8 md:grid-cols-5 [&>*:last-child]:col-span-2 md:[&>*:last-child]:col-span-1">
+      {/* มือถือ: 2×2 (จำนวนรถทั้งหมดอยู่ที่หัวรายการแล้ว) · iPad+ 5 ช่องแถวเดียว */}
+      <div className="mb-6 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-line md:mb-8 md:grid-cols-5 max-md:[&>*:first-child]:hidden">
         <Stat label="รถทั้งหมด" value={cars.length} icon={CarFront} />
         <Stat label="พร้อมใช้" value={cars.filter((c) => c.status === 'available' && !inUse.has(c.id)).length} icon={CircleCheck} tone="accent" />
         <Stat label="กำลังใช้งาน" value={inUse.size} icon={Route} />
@@ -119,11 +119,10 @@ export function CarsTab() {
           รายการรถ <span className="num text-[14px] font-normal text-muted">{cars.length} คัน</span>
         </h2>
         <div className="flex shrink-0 gap-2">
-          <Button variant="secondary" icon={FileSpreadsheet} onClick={() => setExportOpen(true)} disabled={!cars.length}>
-            Export Excel
-          </Button>
+          <ExportButton onClick={() => setExportOpen(true)} disabled={!cars.length} />
           <Button icon={Plus} onClick={() => setEditing({ id: null, form: { ...emptyCar(), branchId: all ? (branches[0]?.id ?? null) : branchId } })}>
-            เพิ่มข้อมูลรถ
+            <span className="md:hidden">เพิ่มรถ</span>
+            <span className="max-md:hidden">เพิ่มข้อมูลรถ</span>
           </Button>
         </div>
       </div>
@@ -134,38 +133,35 @@ export function CarsTab() {
         mobile={cars.map((car) => (
           <MobileCard key={car.id}>
             <div className="flex gap-3">
-              <CarImage car={car} className="h-16 w-24 shrink-0 rounded-xl" iconClassName="size-6" />
+              <CarImage car={car} className="h-14 w-20 shrink-0 rounded-lg" iconClassName="size-5" />
               <div className="min-w-0 flex-1">
                 <div className="flex items-start justify-between gap-2">
-                  <p className="line-clamp-2 leading-snug font-semibold">{carName(car)}</p>
+                  <p className="line-clamp-1 leading-snug font-semibold">{carName(car)}</p>
                   <CarStatusBadge car={car} inUse={inUse.has(car.id)} overdue={overdueCars.has(car.id)} />
                 </div>
-                <div className="mt-1.5">
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-muted">
                   <Plate plate={car.plate} size="sm" />
+                  <span className="num">{fmtKm(car.mileage)}</span>
+                  <span>· {car.fuel} · {car.seats} ที่</span>
                 </div>
               </div>
             </div>
-            <MobileMeta
-              items={[
-                ['เลขไมล์', fmtKm(car.mileage)],
-                ['เชื้อเพลิง / ที่นั่ง', `${car.fuel} · ${car.seats} ที่`],
-                ['จุดจอด', car.parkingSpot],
-                ['รับกุญแจ', car.keyLocation],
-                ...(all ? [['สาขา', branchName(car)] as [string, string]] : []),
-              ]}
-            />
-            <div className="mt-4 flex items-center justify-between gap-3 border-t border-line pt-3">
+            <p className="mt-2 flex items-start gap-1.5 text-[12.5px] leading-snug text-muted">
+              <MapPin className="mt-0.5 size-3.5 shrink-0" />
+              <span className="min-w-0 break-words">{car.parkingSpot || 'ยังไม่ระบุจุดจอด'}{all && <> · {branchName(car)}</>}</span>
+            </p>
+            <MobileActions>
               <label className="flex items-center gap-2.5">
                 <Switch checked={car.status === 'available'} onChange={(v) => void toggle(car, v)} label="เปิดจอง" />
-                <span className="text-sm">{car.status === 'available' ? 'เปิดจอง' : 'ปิดซ่อม'}</span>
+                <span className="text-[13px]">{car.status === 'available' ? 'เปิดจอง' : 'ปิดซ่อม'}</span>
               </label>
               <div className="flex items-center gap-1">
                 <Button size="sm" variant="secondary" icon={Pencil} onClick={() => setEditing({ id: car.id, form: toInput(car) })}>
-                แก้ไข
-              </Button>
+                  แก้ไข
+                </Button>
                 <DeleteButton itemLabel={`${car.plate} · ${car.brand} ${car.model}`} title="ลบรถคันนี้?" detail="ลบออกจากรายการรถและปิดการจอง ประวัติการใช้รถและใบสั่งเดิมยังเก็บไว้ ไม่สามารถกู้คืนได้" successMessage="ลบรถแล้ว" onConfirm={() => carService.remove(car.id)} />
               </div>
-            </div>
+            </MobileActions>
           </MobileCard>
         ))}
       >

@@ -1,4 +1,4 @@
-import type { Attachment, Booking, Branch, Car, Device, MaintenanceRecord, Settings, Ticket, User } from '../types'
+import type { Attachment, AuditLog, Booking, Branch, Car, Device, EmailMessage, MaintenanceRecord, Settings, Ticket, User } from '../types'
 
 /**
  * Mock data สำหรับพัฒนาในเครื่อง
@@ -14,6 +14,8 @@ export interface Seed {
   tickets: Ticket[]
   maintenance: MaintenanceRecord[]
   settings: Settings[]
+  notifications: EmailMessage[]
+  auditLogs: AuditLog[]
 }
 
 /** รูปรถตัวอย่าง (public/cars, เครดิตใน public/cars/CREDITS.md) และสีตามรูป */
@@ -189,5 +191,5 @@ export function createSeed(now = new Date()): Seed {
     { id: 'global', bufferMinutes: 0, noShowMinutes: 30, dayStartHour: 7, dayEndHour: 21, serviceIntervalKm: 10000 },
   ]
 
-  return { users, branches, devices, cars, bookings, tickets, maintenance, settings }
+  return { users, branches, devices, cars, bookings, tickets, maintenance, settings, notifications: [], auditLogs: [] }
 }

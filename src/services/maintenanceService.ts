@@ -1,5 +1,6 @@
 import { daysUntil } from '../lib/date'
 import type { Car, MaintenanceRecord, MaintenanceType, Settings } from '../types'
+import { auditService } from './auditService'
 import { db, newId } from './dataSource'
 
 export type MaintenanceInput = Omit<MaintenanceRecord, 'id' | 'createdAt'>
@@ -52,19 +53,26 @@ export const maintenanceService = {
   async create(input: MaintenanceInput): Promise<MaintenanceRecord> {
     validate(input)
     const rec = await db.create('maintenance', { ...input, id: newId('mt'), createdAt: new Date().toISOString() })
+    await auditService.record('maintenance', 'create', { id: rec.id, after: rec })
     await applyToCar(input)
     return rec
   },
 
   async update(id: string, input: MaintenanceInput): Promise<MaintenanceRecord> {
     validate(input)
+    const before = await db.get('maintenance', id)
     const rec = await db.update('maintenance', id, input)
+    await auditService.record('maintenance', 'update', { id, before, after: rec })
     await applyToCar(input)
     return rec
   },
 
   /** ลบรายการซ่อม (ไม่ย้อนค่าเลขไมล์เช็กระยะ/วันหมดอายุที่บันทึกในรถไปแล้ว) */
-  remove: (id: string) => db.remove('maintenance', id),
+  async remove(id: string): Promise<void> {
+    const before = await db.get('maintenance', id)
+    await db.remove('maintenance', id)
+    await auditService.record('maintenance', 'delete', { id, before })
+  },
 
   /** เตือนเช็กระยะทุก N กม. และ พ.ร.บ./ประกันล่วงหน้า 30 วัน */
   alerts(cars: Car[], settings: Settings): MaintenanceAlert[] {

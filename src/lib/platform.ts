@@ -4,5 +4,11 @@ export function isNativeApp(): boolean {
   return !!cap?.isNativePlatform?.()
 }
 
+/** เปิดอยู่บน iPhone / iPad หรือไม่ (iPadOS รุ่นใหม่รายงานตัวเองเป็น Mac ที่มีจอสัมผัส) */
+export function isIOSDevice(): boolean {
+  const ua = navigator.userAgent
+  return /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)
+}
+
 /** ลิงก์ดาวน์โหลดไฟล์ติดตั้งแอป Android */
 export const APK_URL = '/downloads/FleetGo.apk'

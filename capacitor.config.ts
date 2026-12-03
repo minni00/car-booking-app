@@ -2,7 +2,8 @@ import type { CapacitorConfig } from '@capacitor/cli'
 import { existsSync, readFileSync } from 'node:fs'
 
 /**
- * FleetGo — Android มี 2 โหมด (เลือกอัตโนมัติ)
+ * FleetGo — แอป Android (android/) และ iOS (ios/) ใช้โค้ดเว็บชุดเดียวกัน + ค่าตั้งนี้ร่วมกัน
+ * มี 2 โหมด (เลือกอัตโนมัติ)
  *
  * • โหมดทดสอบ (ยังไม่ได้ใส่ลิงก์เว็บ): แอปใช้ไฟล์เว็บที่แพ็กมาใน .apk + เก็บข้อมูลทดสอบในเครื่อง
  *   ใช้งานได้ทันทีไม่ต้องมีเซิร์ฟเวอร์ — แก้โค้ดแล้วต้อง build .apk ใหม่
@@ -12,7 +13,7 @@ import { existsSync, readFileSync } from 'node:fs'
  * ตั้งลิงก์เว็บได้ 2 แบบ (เลือกอย่างใดอย่างหนึ่ง):
  *   1) ใส่ VITE_WEB_URL=https://... ใน .env.production (ใช้ร่วมกับหน้า Fallback ใน index.html)
  *   2) แก้ค่า WEB_URL_PLACEHOLDER ด้านล่างโดยตรง
- * หลังแก้ ให้รัน: npm run build && npx cap sync android
+ * หลังแก้ ให้รัน: npm run android:sync และ npm run ios:sync (iOS ต้อง build ต่อบน Mac ด้วย Xcode)
  */
 const WEB_URL_PLACEHOLDER = 'https://ใส่ลิงก์เว็บ_HTTPS_ของคุณตรงนี้'
 

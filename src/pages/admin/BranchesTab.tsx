@@ -1,4 +1,4 @@
-import { ArrowUpRight, FileSpreadsheet, Pencil, Plus } from 'lucide-react'
+import { ArrowUpRight, Pencil, Plus } from 'lucide-react'
 import { useState } from 'react'
 import { errorMessage, useToast } from '../../components/Toast'
 import { Button, ErrorText, Field, Input, Loading, Modal } from '../../components/ui'
@@ -7,12 +7,12 @@ import { downloadCSV } from '../../lib/download'
 import { useQuery } from '../../lib/useQuery'
 import { navigate } from '../../router'
 import { bookingService } from '../../services/bookingService'
-import { branchService, type BranchInput } from '../../services/branchService'
+import { autoBranchCode, branchService, type BranchInput } from '../../services/branchService'
 import { carService } from '../../services/carService'
 import { isInUse } from '../../services/overdueRules'
 import type { Branch } from '../../types'
 import { useBranchScope } from './branchScope'
-import { DeleteButton, ExportPreviewModal, MobileCard, MobileMeta, Table, Td } from './shared'
+import { DeleteButton, ExportButton, ExportPreviewModal, MobileActions, MobileCard, Table, Td } from './shared'
 
 const emptyBranch = (): BranchInput => ({ code: '', name: '', address: '', phone: '' })
 
@@ -65,9 +65,7 @@ export function BranchesTab() {
           สาขาทั้งหมด <span className="num text-[14px] font-normal text-muted">{branches.length} สาขา</span>
         </h2>
         <div className="flex shrink-0 gap-2">
-          <Button variant="secondary" icon={FileSpreadsheet} onClick={() => setExportOpen(true)} disabled={!branches.length}>
-            Export Excel
-          </Button>
+          <ExportButton onClick={() => setExportOpen(true)} disabled={!branches.length} />
           <Button icon={Plus} onClick={() => setEditing('new')}>
             เพิ่มสาขา
           </Button>
@@ -91,19 +89,18 @@ export function BranchesTab() {
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <p className="leading-snug font-semibold">{b.name}</p>
-                  <p className="mt-0.5 text-sm text-muted">{b.address || '—'}</p>
+                  {b.address && <p className="mt-0.5 text-[13px] leading-snug text-muted">{b.address}</p>}
                 </div>
                 <BranchCode code={b.code} />
               </div>
-              <MobileMeta
-                items={[
-                  ['รถ', `${s.cars} คัน · เปิดจอง ${s.available}`],
-                  ['คิวจอง / กำลังใช้', `${s.upcoming} คิว`],
-                  ['โทรศัพท์', b.phone ? <span className="num">{b.phone}</span> : '—'],
-                ]}
-              />
-              <div className="mt-4 flex items-center justify-between gap-2 border-t border-line pt-3">
-                <Button size="sm" variant="ghost" icon={ArrowUpRight} onClick={() => openCars(b.id)} className="text-brand">
+              <p className="mt-2 flex flex-wrap items-center gap-x-1.5 text-[12.5px] text-muted">
+                <span><span className="num font-medium text-ink">{s.cars}</span> คัน</span>·
+                <span>เปิดจอง <span className="num">{s.available}</span></span>·
+                <span>คิว <span className="num">{s.upcoming}</span></span>
+                {b.phone && <>· <a href={`tel:${b.phone}`} className="num -my-2 inline-block py-2 font-medium text-brand">{b.phone}</a></>}
+              </p>
+              <MobileActions>
+                <Button size="sm" variant="ghost" icon={ArrowUpRight} onClick={() => openCars(b.id)} className="-ml-2 text-brand">
                   ดูรถสาขานี้
                 </Button>
                 <div className="flex items-center gap-1">
@@ -112,7 +109,7 @@ export function BranchesTab() {
                   </Button>
                   <DeleteButton itemLabel={`${b.code} · ${b.name}`} title="ลบสาขานี้?" detail={deleteDetail(b)} successMessage="ลบสาขาแล้ว" onConfirm={() => branchService.remove(b.id)} />
                 </div>
-              </div>
+              </MobileActions>
             </MobileCard>
           )
         })}
@@ -147,7 +144,7 @@ export function BranchesTab() {
       </Table>
 
       <ExportPreviewModal open={exportOpen} onClose={() => setExportOpen(false)} filename={exportFilename} headers={exportHeaders} rows={exportRows} onConfirm={() => downloadCSV(exportFilename, exportHeaders, exportRows)} />
-      {editing && <BranchFormModal key={editing === 'new' ? 'new' : editing.id} branch={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
+      {editing && <BranchFormModal key={editing === 'new' ? 'new' : editing.id} branch={editing === 'new' ? null : editing} branches={branches} onClose={() => setEditing(null)} />}
     </div>
   )
 }
@@ -156,11 +153,13 @@ function BranchCode({ code }: { code: string }) {
   return <span className="num inline-flex h-6 shrink-0 items-center rounded-md bg-brand/[0.07] px-2 text-[12px] font-semibold tracking-wide text-brand">{code}</span>
 }
 
-function BranchFormModal({ branch, onClose }: { branch: Branch | null; onClose: () => void }) {
+function BranchFormModal({ branch, branches, onClose }: { branch: Branch | null; branches: Branch[]; onClose: () => void }) {
   const toast = useToast()
   const [form, setForm] = useState<BranchInput>(() => (branch ? { code: branch.code, name: branch.name, address: branch.address, phone: branch.phone } : emptyBranch()))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // เว้นรหัสว่าง → แสดงรหัสที่ระบบจะตั้งให้ (จากจังหวัดในชื่อ/ที่อยู่)
+  const suggested = form.code.trim() || !(form.name.trim() || form.address.trim()) ? null : autoBranchCode(form, branches, branch?.id)
   const set = <K extends keyof BranchInput>(k: K, v: BranchInput[K]) => setForm((f) => ({ ...f, [k]: v }))
 
   const save = async () => {
@@ -192,8 +191,8 @@ function BranchFormModal({ branch, onClose }: { branch: Branch | null; onClose: 
     >
       <div className="space-y-4">
         <div className="grid gap-3 sm:grid-cols-[8rem_1fr]">
-          <Field label="รหัสสาขา" hint="เช่น HQ, BN">
-            <Input value={form.code} onChange={(e) => set('code', e.target.value.toUpperCase())} maxLength={8} placeholder="BN" className="num uppercase" />
+          <Field label="รหัสสาขา" optional hint={suggested ? <>เว้นว่าง = ใช้ <b className="num font-semibold text-ink">{suggested}</b></> : form.code.trim() ? 'เช่น HQ, CMI' : 'เว้นว่าง = ตั้งจากจังหวัดให้'}>
+            <Input value={form.code} onChange={(e) => set('code', e.target.value.toUpperCase())} maxLength={8} placeholder={suggested ?? ''} className="num uppercase" />
           </Field>
           <Field label="ชื่อสาขา">
             <Input value={form.name} onChange={(e) => set('name', e.target.value)} placeholder="สาขาบางนา" />

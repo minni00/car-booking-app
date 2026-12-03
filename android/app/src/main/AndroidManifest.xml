@@ -45,6 +45,11 @@
     <!-- ถ่ายรูปเลขไมล์ / รูปรถ / รูปรอย -->
     <uses-permission android:name="android.permission.CAMERA" />
 
+    <!-- บันทึกพิกัด GPS ตอนรับรถ / คืนรถ (navigator.geolocation ใน WebView) -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+
     <!-- ไม่บังคับให้เครื่องต้องมีกล้องจึงจะติดตั้งได้ -->
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 </manifest>

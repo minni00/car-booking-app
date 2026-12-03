@@ -39,7 +39,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const unsub = subscribe((c) => {
       if (c === 'users' || c === 'devices') void refresh()
     })
-    const onFocus = () => void refresh()
+    // สลับกลับมาที่แอป: ตรวจสิทธิ์ซ้ำไม่เกินนาทีละครั้ง (มือถือสลับแอปบ่อย — ไม่ต้องเรียก API ทุกครั้ง)
+    let lastFocusCheck = Date.now()
+    const onFocus = () => {
+      if (Date.now() - lastFocusCheck < 60_000) return
+      lastFocusCheck = Date.now()
+      void refresh()
+    }
     window.addEventListener('focus', onFocus)
     return () => {
       unsub()

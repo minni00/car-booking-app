@@ -49,9 +49,10 @@ export default defineConfig({
         ],
       },
       workbox: {
-        // เก็บเฉพาะไฟล์ของแอป ไม่เก็บไฟล์ APK (5 MB) และรูปรถ (โหลดเมื่อเปิดดู)
+        // เก็บเฉพาะไฟล์ของแอป ไม่เก็บไฟล์ APK (5 MB), รูปรถ (โหลดเมื่อเปิดดู)
+        // และตัวย่อ PDF (~1.6 MB — โหลดเฉพาะตอนแอดมินแนบ PDF ที่ใหญ่เกิน 1 MB)
         globPatterns: ['**/*.{js,css,html,svg,png,webp,woff2}'],
-        globIgnores: ['downloads/**', 'cars/**'],
+        globIgnores: ['downloads/**', 'cars/**', 'assets/pdfShrink-*.js', 'assets/pdf.worker*'],
         navigateFallback: 'index.html',
         navigateFallbackDenylist: [/^\/downloads\//, /^\/api\//],
         cleanupOutdatedCaches: true,

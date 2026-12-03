@@ -6,7 +6,7 @@
  *  คุยกับ REST API ตามสัญญาเดียวกับ HttpDataSource ในแอป:
  *    GET  {API_BASE_URL}/bookings | /users | /cars | /settings/global
  *    PATCH {API_BASE_URL}/bookings/{id}
- *    POST {API_BASE_URL}/notifications/email
+ *    POST {API_BASE_URL}/notifications          (แจ้งเตือนในแอป 1 แถวต่อผู้รับ)
  *
  *  ตัวแปรแวดล้อม:
  *    API_BASE_URL  เช่น https://fleetgo-api.azurewebsites.net/api   (บังคับ)
@@ -16,8 +16,9 @@
  *  build + รันทดสอบ: npm run job:build && npm run job:overdue
  *  เวลาในข้อความเป็น Asia/Bangkok เสมอ (fmtBangkok) แม้เซิร์ฟเวอร์รันเป็น UTC
  */
-import { ACTIVE_STATUSES, noShowSince, noticeContent, planNoShows, runOverdueSweep, type OverdueAdapter } from '../src/services/overdueRules.js'
-import type { Booking, Car, Settings, User } from '../src/types.js'
+import { randomUUID } from 'node:crypto'
+import { ACTIVE_STATUSES, fmtBangkok, noShowSince, noticeContent, planNoShows, runOverdueSweep, type OverdueAdapter } from '../src/services/overdueRules.js'
+import type { Booking, Car, EmailKind, EmailMessage, Settings, User } from '../src/types.js'
 
 const API = (process.env.API_BASE_URL ?? '').replace(/\/$/, '')
 const TOKEN = process.env.API_TOKEN ?? ''
@@ -36,6 +37,20 @@ async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string)
 
+/**
+ * แจ้งเตือนในแอป: เขียนลงตาราง notifications 1 แถวต่อผู้รับ (รูปแบบเดียวกับ notificationService ในแอป)
+ * text: หัวข้อ / ว่าง / ข้อความหลัก / ว่าง / "หัวข้อ: ค่า" ... / ว่าง / หมายเหตุ — กระดิ่งอ่านตามรูปแบบนี้
+ */
+async function notifyInApp(m: { kind: EmailKind; bookingId: string; to: string[]; cc: string[]; subject: string; heading: string; intro: string; rows: Array<[string, string]>; note?: string }) {
+  const text = [m.heading, '', m.intro, '', ...m.rows.map(([k, v]) => `${k}: ${v}`), ...(m.note ? ['', m.note] : [])].join('\n')
+  const createdAt = new Date().toISOString()
+  const people = [...new Set([...m.to, ...m.cc].map((e) => e.toLowerCase()))]
+  for (const recipient of people) {
+    const row: EmailMessage = { id: `ntf-${randomUUID().slice(0, 8)}`, recipient, kind: m.kind, bookingId: m.bookingId, to: m.to, cc: m.cc, subject: m.subject, text, status: 'test', createdAt }
+    await api('/notifications', { method: 'POST', body: JSON.stringify(row) })
+  }
+}
+
 /** ดึงเฉพาะรายการที่ยังกันเวลารถ — ไม่ดึงประวัติทั้งหมดทุก 5 นาที (ประหยัดค่าอ่านฐานข้อมูล/egress) */
 const ACTIVE_QUERY = `?status=${ACTIVE_STATUSES.join(',')}`
 
@@ -49,17 +64,46 @@ export async function runOnce(now = Date.now()) {
   const noShowMinutes = settings.noShowMinutes ?? 30
   const since = noShowSince(activeAll, noShowMinutes, now)
   const returned = since ? await api<Booking[]>(`/bookings?status=completed&endAfter=${encodeURIComponent(since)}`) : []
+  // ผู้ใช้/รถ โหลดเฉพาะเมื่อมีแจ้งเตือนต้องส่ง (รอบส่วนใหญ่ไม่มี → ไม่ต้องโหลด)
+  let ref: Promise<{ users: User[]; cars: Car[] }> | null = null
+  const lookup = async () => {
+    ref ??= Promise.all([api<User[]>('/users'), api<Car[]>('/cars')]).then(([users, cars]) => ({ users, cars }))
+    const { users, cars } = await ref
+    return {
+      userOf: (id: string) => users.find((u) => u.id === id),
+      carOf: (id: string) => cars.find((c) => c.id === id),
+      admins: users.filter((u) => (u.role === 'admin' || u.role === 'system_admin') && u.email).map((u) => u.email),
+    }
+  }
+  const carLabel = (car?: Car) => (car ? `${car.brand} ${car.model} · ${car.plate}` : '-')
+
   const cut = new Set<string>()
   for (const id of planNoShows([...activeAll, ...returned], noShowMinutes, now)) {
     await api(`/bookings/${encodeURIComponent(id)}?expectStatus=upcoming`, { method: 'PATCH', body: JSON.stringify({ status: 'no_show' }) })
     cut.add(id)
+    // แจ้งแอดมินในแอป (ข้อความเดียวกับ notificationService.noShow)
+    const b = activeAll.find((x) => x.id === id)
+    if (!b) continue
+    try {
+      const { userOf, carOf, admins } = await lookup()
+      const car = carOf(b.carId)
+      const booker = userOf(b.bookedById)
+      const driver = userOf(b.driverId)
+      await notifyInApp({
+        kind: 'no_show',
+        bookingId: b.id,
+        to: admins,
+        cc: [],
+        subject: `[FleetGo MCS] ผู้จองไม่มารับรถ · ${driver?.name ?? booker?.name ?? '-'} · ${car?.plate ?? ''}`,
+        heading: 'ผู้จองไม่มารับรถ (No-Show)',
+        intro: 'ไม่มีการเริ่มใช้รถภายในเวลาที่กำหนด ระบบตัดสิทธิ์และปล่อยคิวแล้ว',
+        rows: [['รถ', carLabel(car)], ['เวลาจอง', `${fmtBangkok(b.start, true)}–${fmtBangkok(b.end)} น.`], ['ผู้จอง', booker?.name ?? '-'], ['ผู้ขับขี่', driver?.name ?? '-']],
+      })
+    } catch (err) {
+      console.warn('[overdue-sweep] แจ้งเตือน No-Show ไม่สำเร็จ', err instanceof Error ? err.message : err)
+    }
   }
   const active = activeAll.filter((b) => !cut.has(b.id))
-
-  const [users, cars] = await Promise.all([api<User[]>('/users'), api<Car[]>('/cars')])
-  const userOf = (id: string) => users.find((u) => u.id === id)
-  const carOf = (id: string) => cars.find((c) => c.id === id)
-  const admins = users.filter((u) => (u.role === 'admin' || u.role === 'system_admin') && u.email).map((u) => u.email)
 
   const adapter: OverdueAdapter = {
     listBookings: async () => active,
@@ -73,8 +117,7 @@ export async function runOnce(now = Date.now()) {
       return true
     },
     async notify(n, b, related) {
-      // ปิดอีเมลไว้ก่อน — แจ้งผ่านแอปอย่างเดียว (เปิดด้วย MAIL_ENABLED=true)
-      if (process.env.MAIL_ENABLED !== 'true') return
+      const { userOf, carOf, admins } = await lookup()
       const car = carOf(b.carId)
       const booker = userOf(b.bookedById)
       const driver = userOf(b.driverId)
@@ -82,14 +125,23 @@ export async function runOnce(now = Date.now()) {
         booking: b,
         related,
         now,
-        carLabel: car ? `${car.brand} ${car.model} · ${car.plate}` : '-',
+        carLabel: carLabel(car),
         driverName: driver?.name ?? booker?.name ?? '',
         overdueDriverName: related ? userOf(related.driverId)?.name : undefined,
+        parkingSpot: car?.parkingSpot,
+        keyLocation: car?.keyLocation,
+        noShowMinutes,
+        overdueNotifyMinutes: settings.overdueNotifyMinutes,
       })
       const user = driver?.email ? driver : booker
       const to = user?.email ? [user.email] : []
       const cc = c.audience === 'driver_admins' ? admins.filter((e) => !to.includes(e)) : []
       if (!to.length && !cc.length) return
+      // แจ้งในแอป (กระดิ่ง) — ช่องทางหลัก
+      const kind = n.kind === 'overdue' || n.kind === 'overdue_repeat' || n.kind === 'next_booking_delayed' ? 'trip_alert' : 'trip_reminder'
+      await notifyInApp({ kind, bookingId: b.id, to: to.length ? to : cc, cc: to.length ? cc : [], subject: c.subject, heading: c.heading, intro: c.intro, rows: c.rows, note: c.note })
+      // อีเมล: ไม่ใช้ (เปิดได้ด้วย MAIL_ENABLED=true)
+      if (process.env.MAIL_ENABLED !== 'true') return
       const link = WEB_URL ? `${WEB_URL}/trip/${b.id}` : ''
       const text = [c.heading, '', c.intro, '', ...c.rows.map(([k, v]) => `${k}: ${v}`), '', c.note, link].filter((l) => l !== undefined).join('\n')
       const html = `<h2>${esc(c.heading)}</h2><p>${esc(c.intro)}</p><table>${c.rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td><b>${esc(v)}</b></td></tr>`).join('')}</table><p>${esc(c.note)}</p>${link ? `<p><a href="${link}">เปิดในแอป</a></p>` : ''}`

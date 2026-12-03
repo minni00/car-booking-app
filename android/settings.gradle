@@ -1,3 +1,8 @@
+// ปลั๊กอิน Capacitor (เช่น local-notifications) ต้องใช้ Java 21 — ถ้าเครื่องไม่มี Gradle จะดาวน์โหลดให้อัตโนมัติ
+plugins {
+    id 'org.gradle.toolchains.foojay-resolver-convention' version '1.0.0'
+}
+
 include ':app'
 include ':capacitor-cordova-android-plugins'
 project(':capacitor-cordova-android-plugins').projectDir = new File('./capacitor-cordova-android-plugins/')

@@ -31,6 +31,20 @@ export const OVERDUE_DEFAULTS = {
 } as const
 
 const MIN = 60_000
+
+/** เวลาแจ้งเตือนตามที่แอดมินตั้ง (ไม่ได้ตั้ง = ค่าเริ่มต้น) — หน่วยนาที */
+export function alertMinutes(s?: Partial<Settings> | null) {
+  return {
+    pickup: s?.pickupReminderMinutes ?? OVERDUE_DEFAULTS.pickupReminderMinutes,
+    return: s?.returnReminderMinutes ?? OVERDUE_DEFAULTS.returnReminderMinutes,
+    overdue: s?.overdueNotifyMinutes ?? OVERDUE_DEFAULTS.overdueNotifyMinutes,
+  }
+}
+/** เหมือน alertMinutes แต่เป็นมิลลิวินาที */
+export function alertTimes(s?: Partial<Settings> | null) {
+  const m = alertMinutes(s)
+  return { pickupBefore: m.pickup * MIN, returnBefore: m.return * MIN, notifyAfter: m.overdue * MIN }
+}
 const ms = (iso: string) => new Date(iso).getTime()
 
 /** รถยังไม่ถูกคืน (กำลังใช้ หรือ เกินกำหนดคืน) */
@@ -105,18 +119,16 @@ export interface SweepPlan {
 /**
  * วางแผนการตรวจ ณ เวลา now — คำนวณจากข้อมูลล้วน ๆ (ไม่แก้ข้อมูลเอง)
  * แจ้งผู้จอง (+ผู้ขับ ถ้าจองแทน) ครั้งเดียวต่อเหตุการณ์:
- * - รอใช้รถ: ก่อนเวลารับรถ 30 นาที
- * - กำลังใช้: ก่อนเวลาคืน 30 นาที · เลยเวลาคืน → เปลี่ยนสถานะเป็น overdue ทันที (ยังไม่แจ้ง)
+ * เวลาทั้งหมดตั้งได้ในหน้าตั้งค่า (ค่าเริ่มต้นในวงเล็บ)
+ * - รอใช้รถ: ก่อนเวลารับรถ (30 นาที)
+ * - กำลังใช้: ก่อนเวลาคืน (30 นาที) · เลยเวลาคืน → เปลี่ยนสถานะเป็น overdue ทันที (ยังไม่แจ้ง)
  * - เกินกำหนดครบ overdueNotifyMinutes (15 นาที) → แจ้งผู้ใช้และแอดมิน 1 ครั้ง
  * - เกินครบ 15 นาที และมีคิวถัดไปของรถคันเดียวกันใกล้เริ่ม (เวลาทับซ้อน) → แจ้งผู้จองคิวถัดไปและแอดมิน 1 ครั้ง
  * ข้ามเหตุการณ์ที่เลยมานานแล้ว (เช่น เปิดแอปหลังเวลารับรถ ไม่ส่ง "อีก 30 นาที" ย้อนหลัง)
  * เรียกซ้ำกี่ครั้งก็ได้ผลเท่าเดิม เพราะทุกการแจ้งเตือนมีตราประทับใน alerts (ผูกกับเวลาเริ่ม/คืน — แก้เวลาแล้วเตือนใหม่)
  */
 export function planOverdueSweep(bookings: Booking[], settings: Partial<Settings>, now = Date.now()): SweepPlan {
-  const notifyAfter = OVERDUE_DEFAULTS.overdueNotifyMinutes * MIN
-  const pickupBefore = OVERDUE_DEFAULTS.pickupReminderMinutes * MIN
-  const returnBefore = OVERDUE_DEFAULTS.returnReminderMinutes * MIN
-  void settings
+  const { notifyAfter, pickupBefore, returnBefore } = alertTimes(settings)
   const at = new Date(now).toISOString()
   const updates: SweepUpdate[] = []
   const notices: TripNotice[] = []
@@ -259,7 +271,7 @@ export interface NoticeContent {
   audience: 'driver' | 'driver_admins' | 'next'
 }
 
-export function noticeContent(n: TripNotice, ctx: { booking: Booking; related?: Booking; carLabel: string; driverName: string; overdueDriverName?: string; now?: number; parkingSpot?: string; keyLocation?: string; noShowMinutes?: number }): NoticeContent {
+export function noticeContent(n: TripNotice, ctx: { booking: Booking; related?: Booking; carLabel: string; driverName: string; overdueDriverName?: string; now?: number; parkingSpot?: string; keyLocation?: string; noShowMinutes?: number; overdueNotifyMinutes?: number }): NoticeContent {
   const b = ctx.booking
   const now = ctx.now ?? Date.now()
   const tag = '[FleetGo MCS]'
@@ -308,7 +320,7 @@ export function noticeContent(n: TripNotice, ctx: { booking: Booking; related?: 
       heading: 'ถึงกำหนดคืนรถแล้ว',
       intro: `ถึงเวลาคืนรถตามที่จองไว้แล้ว (${fmtBangkok(b.end)} น.) กรุณาคืนรถและกด "ยืนยันคืนรถ" ในแอป`,
       rows: [['รถ', ctx.carLabel], ['เวลาคืนตามกำหนด', `${fmtBangkok(b.end, true)} น.`]],
-      note: `หากเกินเวลา ${OVERDUE_DEFAULTS.overdueNotifyMinutes} นาที ระบบจะแจ้งแอดมิน · ต้องการใช้ต่อ ขอขยายเวลาในแอปได้`,
+      note: `หากเกินเวลา ${ctx.overdueNotifyMinutes ?? OVERDUE_DEFAULTS.overdueNotifyMinutes} นาที ระบบจะแจ้งแอดมิน · ต้องการใช้ต่อ ขอขยายเวลาในแอปได้`,
     }
   }
   if (n.kind === 'next_booking_delayed') {

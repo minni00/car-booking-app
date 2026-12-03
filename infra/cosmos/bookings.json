@@ -1,0 +1,38 @@
+{
+  "indexingMode": "consistent",
+  "automatic": true,
+  "includedPaths": [
+    {
+      "path": "/status/?"
+    },
+    {
+      "path": "/carId/?"
+    },
+    {
+      "path": "/bookedById/?"
+    },
+    {
+      "path": "/driverId/?"
+    },
+    {
+      "path": "/start/?"
+    },
+    {
+      "path": "/actualStart/?"
+    },
+    {
+      "path": "/end/?"
+    },
+    {
+      "path": "/actualEnd/?"
+    },
+    {
+      "path": "/createdAt/?"
+    }
+  ],
+  "excludedPaths": [
+    {
+      "path": "/*"
+    }
+  ]
+}

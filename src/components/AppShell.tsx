@@ -52,7 +52,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <header className="sticky top-0 z-40 border-b border-line/70 bg-white/90 pt-safe backdrop-blur-xl">
         <div className="mx-auto flex h-14 w-full max-w-[1440px] items-center gap-6 px-4 md:h-16 lg:gap-10 md:px-6 lg:px-10 2xl:px-12">
           <Logo />
-          <nav className="hidden flex-1 items-center gap-5 md:flex lg:gap-8">
+          <nav className="hidden flex-1 items-center gap-5 web:flex lg:gap-8">
             {NAV.map((n) => (
               <Link key={n.to} to={n.to} className={navLink(n.match(pathname))}>
                 {n.label}
@@ -66,10 +66,10 @@ export function AppShell({ children }: { children: ReactNode }) {
               </Link>
             )}
           </nav>
-          <div className="ml-auto flex items-center gap-2 md:ml-0">
+          <div className="ml-auto flex items-center gap-2 web:ml-0">
             {user && <NotificationBell key={user.id} />}
             {isAdmin && (
-              <Link to="/admin" className={cn('flex h-8 items-center rounded-full px-3 text-[13px] font-semibold md:hidden', adminActive ? 'bg-brand text-white' : 'bg-sun text-ink')}>
+              <Link to="/admin" className={cn('flex h-8 items-center rounded-full px-3 text-[13px] font-semibold web:hidden', adminActive ? 'bg-brand text-white' : 'bg-sun text-ink')}>
                 Admin
               </Link>
             )}
@@ -84,19 +84,20 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-[1440px] px-4 pt-5 pb-[calc(6rem+env(safe-area-inset-bottom))] md:px-6 md:pt-10 md:pb-16 lg:px-10 2xl:px-12">{children}</main>
+      <main className="mx-auto w-full max-w-[1440px] px-4 pt-5 pb-[calc(6rem+env(safe-area-inset-bottom))] md:px-6 md:pt-10 web:pb-16 lg:px-10 2xl:px-12">{children}</main>
 
-      {/* Bottom Navigation (มือถือ) */}
-      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-line/70 bg-white/95 pb-safe shadow-[0_-4px_16px_rgba(11,31,58,0.04)] backdrop-blur-xl md:hidden" aria-label="เมนูหลัก">
-        <div className="mx-auto grid h-[68px] max-w-md grid-cols-4 px-2">
+      {/* Bottom Navigation (มือถือ / iPad / แท็บเล็ต) */}
+      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-line/70 bg-white/95 pb-safe shadow-[0_-4px_16px_rgba(11,31,58,0.04)] backdrop-blur-xl web:hidden" aria-label="เมนูหลัก">
+        {/* iPad / แท็บเล็ต: แถบกว้างขึ้น ไอคอน+ชื่อแถวเดียว (แบบแถบเมนู iPadOS) */}
+        <div className="mx-auto grid h-[68px] max-w-md grid-cols-4 px-2 sm:h-[72px] sm:max-w-3xl sm:gap-2 sm:px-6">
           {NAV.map((n) => {
             const active = n.match(pathname)
             return (
-              <Link key={n.to} to={n.to} aria-current={active ? 'page' : undefined} className="flex flex-col items-center justify-center gap-1">
-                <span className={cn('grid h-8 w-16 place-items-center rounded-full transition-colors duration-200', active ? 'bg-brand-soft text-brand' : 'text-muted')}>
+              <Link key={n.to} to={n.to} aria-current={active ? 'page' : undefined} className={cn('flex flex-col items-center justify-center gap-1 sm:my-auto sm:h-12 sm:flex-row sm:gap-2 sm:rounded-full sm:transition-colors', active && 'sm:bg-brand-soft')}>
+                <span className={cn('grid h-8 w-16 place-items-center rounded-full transition-colors duration-200 sm:h-auto sm:w-auto sm:bg-transparent', active ? 'bg-brand-soft text-brand' : 'text-muted')}>
                   <n.icon className="size-[22px]" strokeWidth={active ? 2.2 : 1.7} />
                 </span>
-                <span className={cn('text-[11px] leading-none', active ? 'font-semibold text-brand' : 'text-muted')}>{n.label}</span>
+                <span className={cn('text-[11px] leading-none sm:text-[15px]', active ? 'font-semibold text-brand' : 'text-muted')}>{n.label}</span>
               </Link>
             )
           })}

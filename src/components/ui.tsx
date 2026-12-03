@@ -218,19 +218,19 @@ export function Modal({ open, onClose, title, children, footer, size = 'md' }: {
   }, [open, onClose])
 
   if (!open) return null
+  // ทุกขนาดจอ: หน้าต่างอยู่กลางจอ (แบบเว็บคอม) — มือถือเว้นขอบ 12px
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center md:items-center md:p-6" role="dialog" aria-modal="true">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] md:p-6" role="dialog" aria-modal="true">
       <div className="absolute inset-0 bg-ink/30 backdrop-blur-[2px]" onClick={onClose} />
-      <div className={cn('relative flex max-h-[92dvh] w-full flex-col rounded-t-2xl bg-white md:rounded-xl md:border md:border-line', size === 'lg' ? 'md:max-w-3xl' : 'md:max-w-lg')}>
-        <div className="mx-auto mt-2 h-1 w-10 rounded-full bg-ink/15 md:hidden" />
-        <div className="flex items-center justify-between gap-3 px-5 pt-3 pb-3 md:pt-4">
+      <div className={cn('relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-2xl border border-line bg-white shadow-[0_20px_60px_rgba(11,31,58,0.18)] md:rounded-xl', size === 'lg' ? 'max-w-3xl' : 'max-w-lg')}>
+        <div className="flex items-center justify-between gap-3 px-5 pt-4 pb-3">
           <h2 className="text-lg font-semibold">{title}</h2>
           <button type="button" onClick={onClose} className="-mr-2 grid size-9 place-items-center rounded-md text-muted hover:bg-paper hover:text-ink" aria-label="ปิด">
             <X className="size-5" strokeWidth={1.75} />
           </button>
         </div>
-        <div className={cn('overflow-y-auto overscroll-contain border-t border-line px-5 py-5', !footer && 'pb-safe')}>{children}</div>
-        {footer && <div className="flex flex-col-reverse gap-2 border-t border-line px-5 py-3 pb-safe sm:flex-row sm:justify-end">{footer}</div>}
+        <div className="overflow-y-auto overscroll-contain border-t border-line px-5 py-5">{children}</div>
+        {footer && <div className="flex flex-col-reverse gap-2 border-t border-line px-5 py-3 sm:flex-row sm:justify-end">{footer}</div>}
       </div>
     </div>
   )
@@ -239,9 +239,9 @@ export function Modal({ open, onClose, title, children, footer, size = 'md' }: {
 // ---------------- Page ----------------
 export function PageHeader({ title, subtitle, action }: { title: ReactNode; subtitle?: ReactNode; action?: ReactNode }) {
   return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-4 md:mb-10">
+    <div className="mb-5 flex flex-wrap items-end justify-between gap-4 md:mb-10">
       <div className="min-w-0">
-        <h1 className="text-[30px] leading-[1.1] font-semibold tracking-[-0.025em] md:text-[44px]">{title}</h1>
+        <h1 className="text-[26px] leading-[1.1] font-semibold tracking-[-0.025em] md:text-[44px]">{title}</h1>
         {subtitle && <p className="mt-2 max-w-xl text-[15px] text-muted">{subtitle}</p>}
       </div>
       {action}
@@ -291,12 +291,12 @@ export function StatGroup({ children, className }: { children: ReactNode; classN
 
 export function Stat({ label, value, hint, tone }: { label: string; value: ReactNode; hint?: ReactNode; icon?: LucideIcon; tone?: 'accent' | 'amber' | 'red' }) {
   return (
-    <div className="bg-white px-4 py-4 md:px-5 md:py-5">
+    <div className="bg-white px-3.5 py-3 md:px-5 md:py-5">
       <div className="flex items-center gap-1.5 text-[12px] text-muted">
         {tone && <span className={cn('size-1.5 rounded-full', tone === 'accent' ? 'bg-accent' : tone === 'amber' ? 'bg-amber-500' : 'bg-red-500')} />}
         {label}
       </div>
-      <div className="num mt-2 text-[28px] leading-none font-medium md:text-[32px]">{value}</div>
+      <div className="num mt-1.5 text-[22px] leading-none font-medium md:mt-2 md:text-[32px]">{value}</div>
       {hint && <div className="mt-2 text-xs text-muted">{hint}</div>}
     </div>
   )

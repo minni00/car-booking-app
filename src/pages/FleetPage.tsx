@@ -124,31 +124,32 @@ export function FleetPage() {
           <EmptyState title="ไม่พบรถตามเงื่อนไข" description="ลองเปลี่ยนตัวกรองหรือคำค้นหา" />
         )
       ) : (
-        <div className="grid grid-cols-1 gap-x-5 gap-y-5 sm:grid-cols-2 sm:gap-y-8 lg:gap-x-6 xl:grid-cols-3">
+        <div className="grid grid-cols-1 divide-y divide-line sm:grid-cols-2 sm:gap-x-5 sm:gap-y-8 sm:divide-y-0 lg:gap-x-6 xl:grid-cols-3">
           {cars.map((car) => {
             const cur = data.current.get(car.id)
             const bookable = car.status === 'available'
             const body = (
               <>
-                {/* รูปรถ: มือถือสูงคงที่ 132px (Compact Card) เต็มความกว้าง / iPad+ ใช้สัดส่วน 16:9 */}
-                <div className="relative overflow-hidden rounded-2xl bg-paper">
+                {/* รูปรถ: มือถือเป็นรูปย่อซ้าย (รายการแบบแอป) / iPad+ รูปเต็มความกว้าง 16:9 */}
+                <div className="relative w-[7.5rem] shrink-0 self-start overflow-hidden rounded-xl bg-paper sm:w-auto sm:rounded-2xl">
                   <CarImage
                     car={car}
                     full
-                    className={cn('h-[132px] w-full object-cover object-center transition-transform duration-300 sm:aspect-[16/9] sm:h-auto', bookable && 'group-hover:scale-[1.03]')}
-                    iconClassName="size-10"
+                    className={cn('h-[84px] w-full object-cover object-center transition-transform duration-300 sm:aspect-[16/9] sm:h-auto', bookable && 'group-hover:scale-[1.03]')}
+                    iconClassName="size-8 sm:size-10"
                   />
-                  <span className="num absolute top-2 left-2 rounded-[4px] border-[1.5px] border-ink bg-white px-1.5 py-0.5 text-[12px] font-semibold">{car.plate}</span>
+                  <span className="num absolute top-2 left-2 hidden rounded-[4px] border-[1.5px] border-ink bg-white px-1.5 py-0.5 text-[12px] font-semibold sm:inline">{car.plate}</span>
                 </div>
 
                 {/* รายละเอียด: 3 บรรทัดกระชับ */}
-                <div className="mt-2 px-0.5">
-                  <div className="flex items-center justify-between gap-3">
-                    <p className="truncate text-[16px] font-semibold">{carName(car)}</p>
+                <div className="min-w-0 flex-1 sm:mt-2 sm:px-0.5">
+                  <div className="flex items-start justify-between gap-2 sm:items-center sm:gap-3">
+                    <p className="line-clamp-1 text-[15px] leading-snug font-semibold sm:text-[16px]">{carName(car)}</p>
                     <CarStatusBadge car={car} inUse={!!cur} overdue={cur?.status === 'overdue'} />
                   </div>
-                  <p className="num mt-0.5 text-[13px] text-muted">
-                    {car.mileage.toLocaleString('th-TH')} กม. · {car.fuel} · {car.seats} ที่นั่ง
+                  <p className="num mt-0.5 text-[12.5px] text-muted sm:text-[13px]">
+                    <span className="font-medium text-ink/80 sm:hidden">{car.plate} · </span>
+                    {car.mileage.toLocaleString('th-TH')} กม. · {car.fuel} · {car.seats} ที่<span className="max-sm:hidden">นั่ง</span>
                   </p>
                   <div className="mt-1 flex items-center justify-between gap-3 text-[13px]">
                     <span className="flex min-w-0 items-center gap-1 text-muted">
@@ -168,11 +169,11 @@ export function FleetPage() {
               </>
             )
             return bookable ? (
-              <Link key={car.id} to={`/book/${car.id}`} className="group block">
+              <Link key={car.id} to={`/book/${car.id}`} className="group flex gap-3 py-3.5 first:pt-0 sm:block sm:py-0">
                 {body}
               </Link>
             ) : (
-              <div key={car.id} className="opacity-60">
+              <div key={car.id} className="flex gap-3 py-3.5 opacity-60 first:pt-0 sm:block sm:py-0">
                 {body}
               </div>
             )
@@ -211,8 +212,21 @@ function CarHealth({ car, intervalKm }: { car: Car; intervalKm: number }) {
     ['พ.ร.บ.', docStatus(car.actExpiry)],
     ['ประกัน', docStatus(car.insurance.expiry)],
   ]
+  const warn = items.filter(([, st]) => st.level !== 'ok')
   return (
-    <dl className="mt-2.5 grid grid-cols-3 divide-x divide-line rounded-xl border border-line bg-paper/60">
+    <>
+    {/* มือถือ: แสดงเฉพาะรายการที่ใกล้ครบ/เลยกำหนด (ปกติทั้งหมด = ไม่แสดง) */}
+    {warn.length > 0 && (
+      <p className="mt-1.5 flex flex-wrap gap-x-2.5 gap-y-0.5 text-[12px] sm:hidden">
+        {warn.map(([label, st]) => (
+          <span key={label} className={cn('inline-flex items-center gap-1 font-medium', LEVEL_TEXT[st.level])}>
+            <span className={cn('size-1.5 rounded-full', LEVEL_DOT[st.level])} />
+            {label} {st.text}
+          </span>
+        ))}
+      </p>
+    )}
+    <dl className="mt-2.5 hidden grid-cols-3 divide-x divide-line rounded-xl border border-line bg-paper/60 sm:grid">
       {items.map(([label, st]) => (
         <div key={label} className="min-w-0 px-2.5 py-2">
           <dt className="flex items-center gap-1.5 text-[11px] text-muted">
@@ -225,5 +239,6 @@ function CarHealth({ car, intervalKm }: { car: Car; intervalKm: number }) {
         </div>
       ))}
     </dl>
+    </>
   )
 }

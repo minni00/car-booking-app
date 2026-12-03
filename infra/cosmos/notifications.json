@@ -1,0 +1,23 @@
+{
+  "indexingMode": "consistent",
+  "automatic": true,
+  "includedPaths": [
+    {
+      "path": "/recipient/?"
+    },
+    {
+      "path": "/createdAt/?"
+    },
+    {
+      "path": "/bookingId/?"
+    },
+    {
+      "path": "/kind/?"
+    }
+  ],
+  "excludedPaths": [
+    {
+      "path": "/*"
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 import type { Role, User } from '../types'
+import { auditService } from './auditService'
 import { db, newId } from './dataSource'
 import { isStaffRole, isSystemAdminRole } from './roles'
 
@@ -39,7 +40,9 @@ export const userService = {
     await assertCanManage(actorId, undefined, input.role)
     if (!input.name.trim() || !input.email.trim()) throw new Error('กรุณากรอกชื่อและอีเมล')
     if (await findByEmail(input.email)) throw new Error('อีเมลนี้มีอยู่ในระบบแล้ว')
-    return db.create('users', { ...input, email: input.email.trim().toLowerCase(), id: newId('u'), createdAt: new Date().toISOString() })
+    const user = await db.create('users', { ...input, email: input.email.trim().toLowerCase(), id: newId('u'), createdAt: new Date().toISOString() })
+    await auditService.record('user', 'create', { id: user.id, after: user })
+    return user
   },
 
   async update(id: string, patch: Partial<UserInput>, actorId: string): Promise<User> {
@@ -51,7 +54,9 @@ export const userService = {
       patch = { ...patch, email: patch.email.trim().toLowerCase() }
     }
     if (patch.role && patch.role !== 'system_admin') await ensureAnotherAdmin(id)
-    return db.update('users', id, patch)
+    const user = await db.update('users', id, patch)
+    await auditService.record('user', 'update', { id, before: target, after: user })
+    return user
   },
 
   /**
@@ -67,16 +72,20 @@ export const userService = {
     const bookings = await db.list('bookings', { status: ['upcoming', 'in_progress', 'overdue'] })
     const active = bookings.filter((b) => (b.driverId === id || b.bookedById === id) && (b.status === 'upcoming' || b.status === 'in_progress' || b.status === 'overdue'))
     if (active.length) throw new Error(`ลบไม่ได้: ผู้ใช้นี้ยังมีคิวจอง/กำลังใช้รถ ${active.length} รายการ กรุณายกเลิกหรือรอคืนรถก่อน`)
-    const devices = await db.list('devices')
+    const devices = await db.list('devices', { userId: id })
     for (const d of devices.filter((x) => x.userId === id)) await db.remove('devices', d.id)
     await db.remove('users', id)
+    await auditService.record('user', 'delete', { id, before: user })
   },
 
   /** เปลี่ยนสิทธิ์ — แอดมินตั้ง แอดมิน/พนักงาน ได้ · ตั้งหรือลดสิทธิ์ ผู้ดูแล ได้เฉพาะผู้ดูแล */
   async setRole(id: string, role: Role, actorId: string): Promise<User> {
-    await assertCanManage(actorId, await db.get('users', id), role)
+    const before = await db.get('users', id)
+    await assertCanManage(actorId, before, role)
     if (role !== 'system_admin') await ensureAnotherAdmin(id)
-    return db.update('users', id, { role })
+    const user = await db.update('users', id, { role })
+    await auditService.record('user', 'role', { id, before, after: user })
+    return user
   },
 
   /**

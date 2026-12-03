@@ -12,7 +12,7 @@ import { useBookingBranch } from '../lib/bookingBranch'
 import { cn, fmtKm } from '../lib/format'
 import { useQuery } from '../lib/useQuery'
 import { Link, navigate, useLocation } from '../router'
-import { bookingService, type BookingInput } from '../services/bookingService'
+import { bookingService, UnreturnedCarError, type BookingInput, type DriverClash } from '../services/bookingService'
 import { branchService } from '../services/branchService'
 import { carName, carService } from '../services/carService'
 import { settingsService } from '../services/settingsService'
@@ -45,6 +45,8 @@ export function BookingPage({ carId }: { carId: string }) {
   const [accepted, setAccepted] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  /** ยังไม่คืนรถคันเดิม → ปุ่มไปหน้าคืนรถ */
+  const [returnId, setReturnId] = useState<string | null>(null)
   const initialized = useRef<string | null>(null)
 
   const { data, loading } = useQuery(async () => {
@@ -78,6 +80,18 @@ export function BookingPage({ carId }: { carId: string }) {
     setPickupPin(b.pickupPin ?? null)
     setPickupOn(!!b.pickupPin)
   }, [data?.editing, user.id])
+
+  // ตรวจตั้งแต่ตอนเลือกเวลา/ผู้ขับ: ผู้ขับมีรถที่ยังไม่คืน หรือจองเวลาทับอยู่แล้ว (ไม่ต้องรอกดยืนยัน)
+  const checkDriver = forOther ? (driverId !== user.id ? driverId : null) : user.id
+  const checkStart = start ? combine(dateKey, start).toISOString() : null
+  const checkEnd = end ? combine(dateKey, end).toISOString() : null
+  const { data: clash } = useQuery(
+    async () =>
+      checkDriver && checkStart && checkEnd && checkEnd > checkStart
+        ? bookingService.findDriverClash({ driverId: checkDriver, bookedById: data?.editing?.bookedById ?? user.id, start: checkStart, end: checkEnd }, editId ?? undefined, user.id)
+        : null,
+    [checkDriver, checkStart, checkEnd, editId, data?.editing?.bookedById],
+  )
 
   const settings = data?.settings
   const timeOptions = useMemo(() => {
@@ -186,6 +200,7 @@ export function BookingPage({ carId }: { carId: string }) {
     if (!selStart || !selEnd) return
     setSubmitting(true)
     setError(null)
+    setReturnId(null)
     const input: BookingInput = {
       carId: car.id,
       bookedById: editing?.bookedById ?? user.id,
@@ -206,6 +221,7 @@ export function BookingPage({ carId }: { carId: string }) {
       navigate('/bookings', { replace: true })
     } catch (err) {
       setError(errorMessage(err))
+      if (err instanceof UnreturnedCarError) setReturnId(err.bookingId)
     } finally {
       setSubmitting(false)
     }
@@ -213,10 +229,11 @@ export function BookingPage({ carId }: { carId: string }) {
 
   const days = Array.from({ length: 7 }, (_, i) => toDateKey(addDays(new Date(), i)))
 
-  const ready = canReview && !(forOther && driverId === user.id)
+  const ready = canReview && !(forOther && driverId === user.id) && !clash
   const openReview = () => {
     setAccepted(false)
     setError(null)
+    setReturnId(null)
     setReviewOpen(true)
   }
 
@@ -225,12 +242,24 @@ export function BookingPage({ carId }: { carId: string }) {
       <Link to={editing ? '/bookings' : '/fleet'} className="-my-2.5 mb-1.5 inline-flex items-center gap-1.5 py-2.5 text-sm text-muted hover:text-ink">
         <ArrowLeft className="size-4" /> {editing ? 'การจองของฉัน' : 'รถทั้งหมด'}
       </Link>
-      <h1 className="mb-6 text-[30px] leading-[1.1] font-semibold tracking-[-0.025em] md:mb-10 md:text-[44px]">{editing ? 'แก้ไขการจอง' : 'จองรถ'}</h1>
+      <h1 className="mb-4 text-[24px] leading-[1.1] font-semibold tracking-[-0.025em] md:mb-10 md:text-[44px]">{editing ? 'แก้ไขการจอง' : 'จองรถ'}</h1>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:gap-6">
         {/* ซ้าย: ข้อมูลรถ + ตารางว่างทั้งวัน */}
         <div className="space-y-5 lg:col-span-7">
-          <Card className="flex overflow-hidden">
+          {/* มือถือ: การ์ดรถแบบย่อ 3 บรรทัด */}
+          <Card className="flex items-center gap-3 p-3 sm:hidden">
+            <CarImage car={car} full className="h-16 w-[5.5rem] shrink-0 rounded-lg object-cover" iconClassName="size-6" />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-start justify-between gap-2">
+                <p className="line-clamp-1 leading-snug font-semibold">{carName(car)}</p>
+                <button type="button" onClick={() => { setPickerBranch(null); setCarPickerOpen(true) }} className="-my-1 -mr-1 shrink-0 rounded-md px-1.5 py-1 text-[13px] font-medium text-brand active:bg-brand-soft">เปลี่ยนรถ</button>
+              </div>
+              <p className="num mt-0.5 text-[12.5px] text-muted"><span className="font-medium text-ink/80">{car.plate}</span> · {car.fuel} · {car.seats} ที่ · {fmtKm(car.mileage)}</p>
+              <p className="mt-0.5 flex items-center gap-1 text-[12.5px] text-muted"><MapPin className="size-3.5 shrink-0" /><span className="truncate">{[carBranch, car.parkingSpot].filter(Boolean).join(' · ')}</span></p>
+            </div>
+          </Card>
+          <Card className="hidden overflow-hidden sm:flex">
             <CarImage car={car} full className="w-24 shrink-0 sm:w-56" iconClassName="size-8 sm:size-14" />
             <div className="min-w-0 flex-1 p-3.5 sm:p-4 md:p-5">
               <div className="flex flex-wrap items-start justify-between gap-2">
@@ -339,6 +368,7 @@ export function BookingPage({ carId }: { carId: string }) {
               {conflict && <ErrorText>ช่วงเวลานี้ชนกับคิวอื่น กรุณาเลือกใหม่</ErrorText>}
               {isPast && <ErrorText>ไม่สามารถจองเวลาที่ผ่านมาแล้ว</ErrorText>}
               {invalidRange && <ErrorText>เวลาคืนรถต้องหลังเวลารับรถ</ErrorText>}
+              {clash && !forOther && <ClashNotice clash={clash} />}
 
               <Field label="วัตถุประสงค์">
                 <Textarea value={purpose} onChange={(e) => setPurpose(e.target.value)} placeholder="เช่น พบลูกค้า, ส่งเอกสาร" rows={2} />
@@ -361,14 +391,15 @@ export function BookingPage({ carId }: { carId: string }) {
                     {users.filter((u) => u.id !== user.id).map((u) => <option key={u.id} value={u.id}>{u.name} · {u.department}</option>)}
                   </Select>
                 )}
+                {clash && forOther && <ClashNotice clash={clash} />}
               </div>
 
               <Field label="ปลายทาง (ไม่บังคับ)">
                 <Input value={destText} onChange={(e) => setDestText(e.target.value)} maxLength={120} placeholder="เช่น สยามพารากอน, บจก. สยามเทค บางนา" />
               </Field>
 
-              {/* มือถือใช้ปุ่มในแถบด้านล่างแทน — ไม่แสดงปุ่มซ้ำ */}
-              <div className="hidden space-y-4 md:block">
+              {/* จอเล็กใช้ปุ่มในแถบด้านล่างแทน — ไม่แสดงปุ่มซ้ำ */}
+              <div className="hidden space-y-4 lg:block">
                 <Button block size="lg" disabled={!ready} onClick={openReview}>
                   ตรวจสอบและยืนยันการจอง
                 </Button>
@@ -380,13 +411,13 @@ export function BookingPage({ carId }: { carId: string }) {
       </div>
 
       {/* มือถือ: แถบสรุปติดด้านล่าง (เหนือ Bottom Tab Bar) */}
-      <div className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-30 border-t border-line bg-white/95 px-4 py-3 backdrop-blur md:hidden">
+      <div className="fixed inset-x-0 z-30 border-t border-line bg-white/95 px-4 py-3 backdrop-blur web:bottom-0 app:bottom-[calc(4rem+env(safe-area-inset-bottom))] lg:hidden">
         <div className="flex items-center gap-3">
           <div className="min-w-0 flex-1">
             <p className="text-xs text-muted">{fmtDateShort(parseDateKey(dateKey))}</p>
-            <p className={cn('truncate font-semibold', conflict || isPast || invalidRange ? 'text-red-600' : '')}>
+            <p className={cn('truncate font-semibold', conflict || isPast || invalidRange || clash ? 'text-red-600' : '')}>
               {selStart && selEnd ? `${start}–${end} น.` : 'ยังไม่ได้เลือกเวลา'}
-              {conflict && ' · ชนคิว'}
+              {conflict ? ' · ชนคิว' : clash ? CLASH_SHORT[clash.kind] : ''}
             </p>
           </div>
           <Button
@@ -469,6 +500,11 @@ export function BookingPage({ carId }: { carId: string }) {
               <span className="text-sm">ฉันได้อ่านและยอมรับกติกาการใช้รถ รวมถึงความรับผิดชอบใบสั่งที่เกิดขึ้นระหว่างใช้รถ</span>
             </label>
             <ErrorText>{error}</ErrorText>
+            {returnId && (
+              <LinkButton to={`/trip/${returnId}`} variant="secondary" size="sm" className="mt-2">
+                ไปคืนรถ
+              </LinkButton>
+            )}
           </div>
         )}
       </Modal>
@@ -484,6 +520,25 @@ function SummaryRow({ label, value }: { label: string; value: ReactNode }) {
     <div className="flex gap-3">
       <dt className="w-28 shrink-0 text-muted">{label}</dt>
       <dd className="min-w-0 flex-1 font-medium break-words">{value}</dd>
+    </div>
+  )
+}
+
+/** ผู้ขับมีรถที่ยังไม่คืน / จองเวลาทับอยู่แล้ว — แจ้งตั้งแต่ตอนเลือก */
+const CLASH_SHORT: Record<DriverClash['kind'], string> = { overdue: ' · ยังไม่คืนรถ', in_use: ' · ใช้รถอยู่', booked: ' · จองซ้อน' }
+
+function ClashNotice({ clash }: { clash: DriverClash }) {
+  return (
+    <div role="alert" className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 leading-snug text-red-700">
+      <p className="min-w-0 flex-1 basis-56">
+        <span className="block text-[13px] font-semibold">{clash.title}</span>
+        <span className="mt-0.5 block text-[12px] text-red-700/85">{clash.detail}</span>
+      </p>
+      {clash.returnBookingId && (
+        <Link to={`/trip/${clash.returnBookingId}`} className="shrink-0 rounded-full bg-white px-3.5 py-2 text-[12px] font-semibold text-red-700 ring-1 ring-red-200 hover:bg-red-100">
+          ไปคืนรถ
+        </Link>
+      )}
     </div>
   )
 }

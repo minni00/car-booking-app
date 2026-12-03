@@ -1,4 +1,4 @@
-import { FileSpreadsheet, Link2, Pencil, Plus, UserRoundX } from 'lucide-react'
+import { Link2, Pencil, Plus, UserRoundX } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { AttachmentInput, AttachmentThumb, AttachmentViewer } from '../../components/Attachments'
 import { errorMessage, useToast } from '../../components/Toast'
@@ -13,7 +13,7 @@ import { TICKET_STATUS_LABEL, ticketService, type TicketInput, type TicketMatch 
 import { userService } from '../../services/userService'
 import type { Booking, Car, Ticket, User } from '../../types'
 import { useBranchScope } from './branchScope'
-import { DeleteButton, ExportPreviewModal, MobileCard, MobileMeta, Table, Td, Toolbar } from './shared'
+import { DeleteButton, ExportButton, ExportPreviewModal, MobileActions, MobileCard, Table, Td } from './shared'
 
 const STATUS_TONE: Record<Ticket['status'], 'neutral' | 'amber' | 'green'> = { pending: 'neutral', notified: 'amber', paid: 'green' }
 
@@ -23,7 +23,10 @@ export function TicketsTab() {
   const [exportOpen, setExportOpen] = useState(false)
   const [exportFilename, setExportFilename] = useState('')
   const { data, loading } = useQuery(async () => {
-    const [tickets, cars, users, bookings] = await Promise.all([ticketService.list(), carService.list(), userService.list(), bookingService.list()])
+    // โหลดเฉพาะรายการที่ใบสั่งจับคู่ไว้ — ไม่โหลดประวัติการจองทั้งหมด
+    const [tickets, cars, users] = await Promise.all([ticketService.list(), carService.list(), userService.list()])
+    const ids = [...new Set(tickets.map((t) => t.matchedBookingId).filter((id): id is string => !!id))]
+    const bookings = ids.length ? await bookingService.list({ id: ids }) : []
     return { tickets, cars, users, bookings }
   })
 
@@ -67,24 +70,22 @@ export function TicketsTab() {
 
   return (
     <div>
-      <div className="mb-8 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-line md:grid-cols-4">
+      <div className="mb-6 grid grid-cols-2 md:mb-8 gap-px overflow-hidden rounded-xl border border-line bg-line md:grid-cols-4">
         <Stat label="ใบสั่งทั้งหมด" value={tickets.length} />
         <Stat label="รอแจ้งผู้ขับ" value={tickets.filter((t) => t.status === 'pending').length} tone="amber" />
         <Stat label="ไม่พบผู้ขับ" value={unmatched} tone={unmatched ? 'red' : undefined} />
         <Stat label="ยอดรวม" value={fmtBaht(total)} />
       </div>
 
-      <Toolbar>
-        <h2 className="text-lg font-semibold">ใบสั่งจราจร</h2>
-        <div className="grid grid-cols-2 gap-2 sm:flex">
-          <Button variant="secondary" icon={FileSpreadsheet} onClick={exportExcel} disabled={!tickets.length}>
-            Export Excel
-          </Button>
+      <div className="mb-3 flex items-center justify-between gap-3 md:mb-4">
+        <h2 className="text-[17px] font-semibold md:text-lg">ใบสั่งจราจร <span className="num text-sm font-normal text-muted">{tickets.length} ใบ</span></h2>
+        <div className="flex shrink-0 gap-2">
+          <ExportButton onClick={exportExcel} disabled={!tickets.length} />
           <Button icon={Plus} onClick={() => setEditing('new')}>
             เพิ่มใบสั่ง
           </Button>
         </div>
-      </Toolbar>
+      </div>
 
       <Table
         head={['วันเวลา', 'รถ', 'ข้อหา / สถานที่', 'จำนวนเงิน', 'ผู้ขับ (จับคู่อัตโนมัติ)', 'สถานะ', 'ไฟล์', '']}
@@ -95,32 +96,28 @@ export function TicketsTab() {
           return (
             <MobileCard key={t.id}>
               <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="font-semibold">{t.violation}</p>
-                  <p className="text-sm text-muted">{t.location}</p>
-                </div>
-                <p className="shrink-0 font-display text-lg font-semibold">{fmtBaht(t.amount)}</p>
+                <p className="min-w-0 leading-snug font-semibold">{t.violation}</p>
+                <p className="num shrink-0 font-semibold">{fmtBaht(t.amount)}</p>
               </div>
-              <div className="mt-2 flex flex-wrap items-center gap-2">
+              <p className="truncate text-[13px] text-muted">{t.location}</p>
+              <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-muted">
                 {car && <Plate plate={car.plate} size="sm" />}
-                <Badge tone={STATUS_TONE[t.status]}>{TICKET_STATUS_LABEL[t.status]}</Badge>
+                <span className="num">{fmtDateTime(t.occurredAt)}</span>
               </div>
-              <MobileMeta
-                items={[
-                  ['วันเวลา', fmtDateTime(t.occurredAt)],
-                  ['ผู้ขับ', driver ? driver.name : <span className="text-red-600">ไม่พบรายการ</span>],
-                ]}
-              />
-              <div className="mt-4 flex items-center justify-between gap-3 border-t border-line pt-3">
+              <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[13px]">
+                <Badge tone={STATUS_TONE[t.status]}>{TICKET_STATUS_LABEL[t.status]}</Badge>
+                {driver ? <span>ผู้ขับ <span className="font-medium">{driver.name}</span></span> : <span className="font-medium text-red-600">ไม่พบผู้ขับ</span>}
+              </div>
+              <MobileActions>
                 {t.attachment ? (
-                  <AttachmentViewer attachment={t.attachment} className="gap-2 text-sm text-accent">
-                    <AttachmentThumb attachment={t.attachment} className="size-8" /> ดูไฟล์แนบ
+                  <AttachmentViewer attachment={t.attachment} className="gap-2 text-[13px] font-medium text-brand">
+                    <AttachmentThumb attachment={t.attachment} className="size-8" /> ดูใบสั่ง
                   </AttachmentViewer>
                 ) : (
-                  <span className="text-sm text-muted">ไม่มีไฟล์แนบ</span>
+                  <span />
                 )}
                 <div className="flex items-center gap-1"><Button size="sm" variant="secondary" icon={Pencil} onClick={() => setEditing(t)}>แก้ไข</Button><DeleteButton itemLabel={`${t.violation} · ${fmtBaht(t.amount)}`} title="ลบใบสั่งนี้?" successMessage="ลบใบสั่งแล้ว" onConfirm={() => ticketService.remove(t.id)} /></div>
-              </div>
+              </MobileActions>
             </MobileCard>
           )
         })}
@@ -197,7 +194,7 @@ function TicketFormModal({ ticket, cars, users, bookings, onClose }: { ticket: T
   }, [form.carId, form.occurredAt])
 
   const matchedDriver = users.find((u) => u.id === match?.driverId)
-  const matchedTrip = bookings.find((b) => b.id === match?.bookingId)
+  const matchedTrip = match?.booking ?? bookings.find((b) => b.id === match?.bookingId)
 
   const save = async () => {
     setBusy(true)

@@ -1,77 +1,48 @@
 import { config } from '../config'
-import { fmtDateShort, fmtTime } from '../lib/date'
-import type { Booking, Car, TripIssue, User } from '../types'
+import { daysUntil, fmtDate, fmtDateShort, fmtTime, parseDateKey } from '../lib/date'
+import type { Booking, Car, EmailKind, EmailMessage, RoadIssue, TripIssue, User } from '../types'
 import { db, getAuthToken, newId } from './dataSource'
-import { emitChange } from './events'
+import { maintenanceService } from './maintenanceService'
 import { isStaffRole } from './roles'
 import { settingsService } from './settingsService'
 import { noticeContent, type TripNotice } from './overdueRules'
 
 /**
- * แจ้งเตือน — ตอนนี้แจ้งผ่านแอปอย่างเดียว (config.emailEnabled = false): บันทึกข้อความไว้ให้กระดิ่งในแอปแสดง ไม่ส่งอีเมลออก
- * เมื่อเปิด VITE_EMAIL_ENABLED=true จะส่งอีเมลด้วยตามนี้
- * - โหมด mock: สร้างอีเมลจริง (หัวเรื่อง/เนื้อหา/ผู้รับ) แล้วเก็บใน "กล่องอีเมลทดสอบ" ในเครื่อง (ยังไม่ส่งออกจริง)
- * - ตั้ง VITE_MAIL_API_URL: POST {mailApiUrl}/notifications/email → jobs/mail-server.ts ส่งจริงผ่าน Microsoft 365 ถึงอีเมลที่กรอกในรายชื่อพนักงาน
- * - โหมด api : POST {apiBaseUrl}/notifications/email → เซิร์ฟเวอร์ส่งจริง (เช่น Azure Communication Services / Microsoft Graph)
- * การส่งไม่สำเร็จจะไม่ทำให้การจอง/ขยายเวลาล้มเหลว
+ * แจ้งเตือน — แจ้งผ่านแอปเป็นหลัก (ไม่ส่งอีเมล): บันทึกลงตาราง notifications 1 แถวต่อผู้รับ
+ * กระดิ่งของแต่ละคนดึงเฉพาะแถวของตัวเอง จึงเห็นได้ทุกเครื่อง (โหมด api) และ Scheduled Task ฝั่งเซิร์ฟเวอร์เขียนลงตารางเดียวกัน
+ * ตัวเลือก (ปิดไว้): VITE_EMAIL_ENABLED=true จะส่งอีเมลด้วยผ่าน VITE_MAIL_API_URL / {apiBaseUrl}/notifications/email
+ * การแจ้งไม่สำเร็จจะไม่ทำให้การจอง/ขยายเวลาล้มเหลว
  */
 
-export type EmailKind =
-  // ผู้จอง
-  | 'booking_confirmed'
-  | 'booking_updated'
-  | 'booking_cancelled'
-  | 'car_unavailable'
-  | 'car_changed'
-  | 'extension_approved'
-  | 'trip_reminder'
-  | 'trip_alert'
-  | 'car_returned'
-  // แอดมิน / ผู้ดูแล
-  | 'no_show'
-  | 'car_problem'
-  | 'issue_reported'
+export type { EmailKind, EmailMessage }
 
 /** แจ้งเตือนที่ส่งถึงแอดมิน/ผู้ดูแลเท่านั้น (กระดิ่งพาไปหน้าแอดมิน) */
-export const ADMIN_KINDS: ReadonlySet<EmailKind> = new Set<EmailKind>(['no_show', 'car_problem', 'issue_reported'])
+export const ADMIN_KINDS: ReadonlySet<EmailKind> = new Set<EmailKind>(['no_show', 'car_problem', 'issue_reported', 'maintenance_due', 'maintenance_overdue'])
+/** แจ้งเตือนเรื่องรถ (ไม่ผูกกับการจอง) — กระดิ่งพาไปแท็บซ่อมบำรุง */
+export const MAINTENANCE_KINDS: ReadonlySet<EmailKind> = new Set<EmailKind>(['maintenance_due', 'maintenance_overdue'])
 
-export interface EmailMessage {
-  id: string
-  kind: EmailKind
-  bookingId: string
-  to: string[]
-  cc: string[]
-  subject: string
-  text: string
-  html: string
-  /** sent = เซิร์ฟเวอร์รับส่งแล้ว, test = โหมดทดสอบ (เก็บในเครื่อง), failed = ส่งไม่สำเร็จ */
-  status: 'sent' | 'test' | 'failed'
-  error?: string
-  createdAt: string
-}
+/** กระดิ่งดึงย้อนหลังกี่วัน — ไม่ดึงแจ้งเตือนเก่าทั้งหมด */
+const INBOX_DAYS = 30
+/** โหมด mock เก็บในเครื่อง — เก็บล่าสุดไม่เกินเท่านี้ (localStorage จำกัดราว 5 MB) */
+const LOCAL_LIMIT = 300
 
-const OUTBOX_KEY = 'fleetgo.outbox'
-const OUTBOX_LIMIT = 200
+type Draft = Omit<EmailMessage, 'id' | 'recipient' | 'status' | 'createdAt'>
+/** แจ้งเตือนที่สร้างแล้ว (ก่อนแยกเป็นแถวต่อผู้รับ) */
+type Sent = Omit<EmailMessage, 'recipient'>
 
-function readOutbox(): EmailMessage[] {
-  try {
-    return JSON.parse(localStorage.getItem(OUTBOX_KEY) ?? '[]') as EmailMessage[]
-  } catch {
-    return []
+/** บันทึกแจ้งเตือน 1 แถวต่อผู้รับ */
+async function store(msg: Sent): Promise<void> {
+  const people = [...new Set([...msg.to, ...msg.cc].map((e) => e.toLowerCase()))]
+  const html = config.emailEnabled ? msg.html : undefined
+  await Promise.all(people.map((recipient) => db.create('notifications', { ...msg, html, id: newId('ntf'), recipient })))
+  if (config.dataSource !== 'api') {
+    const all = await db.list('notifications')
+    if (all.length > LOCAL_LIMIT) for (const old of all.sort((a, b) => a.createdAt.localeCompare(b.createdAt)).slice(0, all.length - LOCAL_LIMIT)) await db.remove('notifications', old.id)
   }
 }
 
-function saveOutbox(msg: EmailMessage): void {
-  try {
-    localStorage.setItem(OUTBOX_KEY, JSON.stringify([msg, ...readOutbox()].slice(0, OUTBOX_LIMIT)))
-  } catch {
-    // พื้นที่เต็ม — ข้ามการเก็บประวัติ ไม่กระทบการจอง
-  }
-  emitChange('outbox')
-}
-
-async function deliver(draft: Omit<EmailMessage, 'id' | 'status' | 'createdAt'>): Promise<EmailMessage> {
-  const msg: EmailMessage = { ...draft, id: newId('mail'), status: 'test', createdAt: new Date().toISOString() }
+async function deliver(draft: Draft): Promise<Sent> {
+  const msg: Sent = { ...draft, id: newId('mail'), status: 'test', createdAt: new Date().toISOString() }
   const base = !config.emailEnabled ? '' : config.mailApiUrl || (config.dataSource === 'api' ? config.apiBaseUrl : '')
   if (base) {
     try {
@@ -91,7 +62,7 @@ async function deliver(draft: Omit<EmailMessage, 'id' | 'status' | 'createdAt'>)
       msg.error = err instanceof Error ? err.message : String(err)
     }
   }
-  saveOutbox(msg)
+  await store(msg)
   return msg
 }
 
@@ -148,7 +119,7 @@ function others(people: Array<User | undefined>, actorId?: string): { to: string
 }
 
 /** ส่งถึงแอดมินอย่างเดียว */
-async function toAdmins(draft: { kind: EmailKind; bookingId: string; subject: string; heading: string; intro: string; rows: Array<[string, string]>; note?: string }): Promise<EmailMessage | null> {
+async function toAdmins(draft: { kind: EmailKind; bookingId: string; subject: string; heading: string; intro: string; rows: Array<[string, string]>; note?: string }): Promise<Sent | null> {
   const admins = await adminEmails()
   if (!admins.length) return null
   const { html, text } = render({ heading: draft.heading, intro: draft.intro, rows: draft.rows, note: draft.note, bookingId: draft.bookingId })
@@ -157,7 +128,7 @@ async function toAdmins(draft: { kind: EmailKind; bookingId: string; subject: st
 
 export const notificationService = {
   /** จองรถสำเร็จ → ผู้จอง · ถ้าจองแทน แจ้งผู้ขับที่ถูกจองให้แยกอีกข้อความ */
-  async bookingConfirmed(b: Booking): Promise<EmailMessage | null> {
+  async bookingConfirmed(b: Booking): Promise<Sent | null> {
     const { car, booker, driver } = await context(b)
     const proxy = !!driver && !!booker && driver.id !== booker.id
     const rows: Array<[string, string]> = [
@@ -170,7 +141,7 @@ export const notificationService = {
     ]
     const note = 'ระบบจะเตือนก่อนเวลารับรถ 30 นาที · หากไม่เริ่มใช้รถภายในเวลาที่กำหนด ระบบจะตัดสิทธิ์และปล่อยคิวอัตโนมัติ'
     // ผู้จอง: จองรถสำเร็จ
-    let sent: EmailMessage | null = null
+    let sent: Sent | null = null
     if (booker?.email) {
       const { html, text } = render({ heading: 'จองรถสำเร็จ', intro: proxy ? `จองรถให้คุณ${driver?.name ?? '-'} เรียบร้อยแล้ว` : 'การจองของคุณได้รับการยืนยันแล้ว', rows, note, bookingId: b.id })
       sent = await deliver({ kind: 'booking_confirmed', bookingId: b.id, to: [booker.email], cc: [], subject: `[FleetGo MCS] จองรถสำเร็จ · ${car?.plate ?? ''} ${range(b)}`, html, text })
@@ -184,7 +155,7 @@ export const notificationService = {
   },
 
   /** ยกเลิกการจอง → แจ้งผู้จองและผู้ขับ (รวมคนที่ยกเลิกเอง) พร้อมระบุว่าใครยกเลิก */
-  async bookingCancelled(b: Booking, cancelledById?: string): Promise<EmailMessage | null> {
+  async bookingCancelled(b: Booking, cancelledById?: string): Promise<Sent | null> {
     const { car, booker, driver } = await context(b)
     const r = others([booker, driver])
     if (!r) return null
@@ -198,6 +169,7 @@ export const notificationService = {
         ['ผู้จอง', booker?.name ?? '-'],
         ['ผู้ขับขี่', driver?.name ?? '-'],
         ['วัตถุประสงค์', b.purpose],
+        ...(b.cancelReason ? [['เหตุผลที่ยกเลิก', b.cancelReason] as [string, string]] : []),
       ],
       note: 'หากยังต้องการใช้รถ กรุณาจองใหม่ในแอป',
       bookingId: b.id,
@@ -207,7 +179,7 @@ export const notificationService = {
   },
 
   /** แก้ไขรายละเอียดการจอง → แจ้งผู้จองและผู้ขับ (รวมคนที่แก้เอง และผู้ขับเดิมถ้าเปลี่ยนคน) พร้อมสรุปสิ่งที่เปลี่ยน */
-  async bookingUpdated(b: Booking, prev: Booking, editedById?: string): Promise<EmailMessage | null> {
+  async bookingUpdated(b: Booking, prev: Booking, editedById?: string): Promise<Sent | null> {
     const [{ car, booker, driver }, prevCar, prevDriver, by] = await Promise.all([
       context(b),
       prev.carId !== b.carId ? db.get('cars', prev.carId) : Promise.resolve(undefined),
@@ -253,7 +225,7 @@ export const notificationService = {
   },
 
   /** ผู้จองไม่มารับรถ (ถูกตัดสิทธิ์ No-Show) → แอดมิน */
-  async noShow(b: Booking): Promise<EmailMessage | null> {
+  async noShow(b: Booking): Promise<Sent | null> {
     const { car, booker, driver } = await context(b)
     return toAdmins({
       kind: 'no_show',
@@ -266,7 +238,7 @@ export const notificationService = {
   },
 
   /** มีการรายงานปัญหา/รอยบนรถ ตอนเริ่มหรือคืนรถ → แอดมิน */
-  async issueReported(b: Booking, when: 'start' | 'return', issue: TripIssue): Promise<EmailMessage | null> {
+  async issueReported(b: Booking, when: 'start' | 'return', issue: TripIssue): Promise<Sent | null> {
     const { car, driver, booker } = await context(b)
     return toAdmins({
       kind: 'issue_reported',
@@ -280,9 +252,24 @@ export const notificationService = {
   },
 
   /** รถเสียหรือมีปัญหาระหว่างใช้รถ → แอดมิน */
-  async carProblem(b: Booking, issue: TripIssue): Promise<EmailMessage | null> {
+  async carProblem(b: Booking, issue: RoadIssue): Promise<Sent | null> {
     const { car, driver, booker } = await context(b)
     const who = driver ?? booker
+    const acc = issue.kind === 'accident' ? issue.accident : undefined
+    if (issue.kind === 'accident') {
+      const rows: Array<[string, string]> = [['รถ', carLabel(car)], ['ผู้บาดเจ็บ', acc?.injured ? 'มีผู้บาดเจ็บ' : 'ไม่มี'], ['คู่กรณี', acc?.otherParty || 'ไม่มี / ไม่ระบุ'], ['เลขเคลมประกัน', acc?.claimNo || 'ยังไม่ได้รับ'], ['เหตุการณ์', issue.note], ['รูปประกอบ', `${issue.photos.length} รูป`]]
+      if (acc?.gps) rows.push(['ตำแหน่ง', `https://www.google.com/maps?q=${acc.gps.lat},${acc.gps.lng}`])
+      rows.push(['ติดต่อผู้ขับ', who?.phone ?? '-'])
+      return toAdmins({
+        kind: 'car_problem',
+        bookingId: b.id,
+        subject: `[FleetGo MCS] อุบัติเหตุ${acc?.injured ? ' · มีผู้บาดเจ็บ' : ''} · ${car?.plate ?? ''} · ${who?.name ?? '-'}`,
+        heading: `รถเกิดอุบัติเหตุ${acc?.injured ? ' · มีผู้บาดเจ็บ' : ''}`,
+        intro: `${who?.name ?? '-'} แจ้งอุบัติเหตุระหว่างใช้รถ`,
+        rows,
+        note: 'โทรหาผู้ขับทันที ตรวจสอบว่าแจ้งบริษัทประกันแล้ว และเตรียมรถสำรองให้คิวถัดไป',
+      })
+    }
     return toAdmins({
       kind: 'car_problem',
       bookingId: b.id,
@@ -295,9 +282,9 @@ export const notificationService = {
   },
 
   /** แจ้งเตือนตามเวลา (ถึงผู้ขับ): ก่อนรับรถ 30 นาที · ก่อนคืน 30 นาที · เกินเวลา (+แอดมิน) · เวลาจองทับซ้อน (ผู้ขับคิวถัดไป) */
-  async tripAlert(n: TripNotice, b: Booking, related?: Booking): Promise<EmailMessage | null> {
+  async tripAlert(n: TripNotice, b: Booking, related?: Booking): Promise<Sent | null> {
     const [{ car, booker, driver }, users, overDriver, settings] = await Promise.all([context(b), db.list('users'), related ? db.get('users', related.driverId) : Promise.resolve(undefined), settingsService.get()])
-    const c = noticeContent(n, { booking: b, related, carLabel: carLabel(car), driverName: driver?.name ?? booker?.name ?? '', overdueDriverName: overDriver?.name, parkingSpot: car?.parkingSpot, keyLocation: car?.keyLocation, noShowMinutes: settings.noShowMinutes })
+    const c = noticeContent(n, { booking: b, related, carLabel: carLabel(car), driverName: driver?.name ?? booker?.name ?? '', overdueDriverName: overDriver?.name, parkingSpot: car?.parkingSpot, keyLocation: car?.keyLocation, noShowMinutes: settings.noShowMinutes, overdueNotifyMinutes: settings.overdueNotifyMinutes })
     // ส่งถึงผู้ขับ (คนที่ใช้รถจริง) — ไม่มีอีเมลผู้ขับค่อยส่งถึงผู้จอง
     const user = driver?.email ? driver : booker
     const admins = c.audience === 'driver_admins' ? users.filter((u) => isStaffRole(u.role) && u.email).map((u) => u.email) : []
@@ -310,7 +297,7 @@ export const notificationService = {
   },
 
   /** แอดมินเปลี่ยนรถให้การจอง → แจ้งผู้จอง/ผู้ขับขี่ */
-  async carChanged(b: Booking, previousCarId: string, changedById?: string): Promise<EmailMessage | null> {
+  async carChanged(b: Booking, previousCarId: string, changedById?: string): Promise<Sent | null> {
     const [{ car, booker, driver }, prev] = await Promise.all([context(b), db.get('cars', previousCarId)])
     const r = others([booker, driver], changedById)
     if (!r) return null
@@ -331,15 +318,60 @@ export const notificationService = {
     return deliver({ kind: 'car_changed', bookingId: b.id, ...r, subject: `[FleetGo MCS] เปลี่ยนรถเป็น ${car?.plate ?? ''} · ${range(b)}`, html, text })
   },
 
-  /** อีเมลที่ส่งถึงผู้ใช้ (ล่าสุดก่อน) */
-  async inbox(email: string): Promise<EmailMessage[]> {
-    const e = email.toLowerCase()
-    return readOutbox().filter((m) => [...m.to, ...m.cc].some((x) => x.toLowerCase() === e))
+  /**
+   * เตือนแอดมินเรื่อง พ.ร.บ. / ประกัน / เช็กระยะ เป็นจังหวะ ไม่แจ้งซ้ำทุกวัน:
+   * พ.ร.บ./ประกัน → เหลือ 30 วัน · เหลือ 7 วัน · ถึงวันหมดอายุ — เช็กระยะ → ใกล้ถึง (≤1,000 กม.) · เลยกำหนด
+   * แต่ละช่วงส่งครั้งเดียวต่อรถ (คีย์ผูกกับวันหมดอายุ/เลขไมล์เช็กล่าสุด) → ต่อ พ.ร.บ. หรือบันทึกเช็กระยะแล้วจะหยุดเตือนเอง
+   * คืนค่าจำนวนเรื่องที่แจ้งใหม่
+   */
+  async maintenanceSweep(): Promise<number> {
+    const [cars, settings, admins] = await Promise.all([db.list('cars'), settingsService.get(), adminEmails()])
+    if (!admins.length) return 0
+    const carOf = new Map(cars.map((c) => [c.id, c]))
+    let sent = 0
+    for (const a of maintenanceService.alerts(cars, settings)) {
+      const car = carOf.get(a.carId)
+      if (!car) continue
+      const plate = car.plate
+      let key: string, heading: string, intro: string, urgent: boolean
+      if (a.kind === 'service') {
+        urgent = a.level === 'overdue'
+        key = `maint:${car.id}:service:${car.lastServiceMileage}:${a.level}`
+        heading = urgent ? `${plate} เลยกำหนดเช็กระยะ` : `${plate} ใกล้ถึงระยะเช็ก`
+        intro = a.detail
+      } else {
+        const label = a.kind === 'act' ? 'พ.ร.บ.' : 'ประกันภัย'
+        const expiry = a.kind === 'act' ? car.actExpiry : car.insurance.expiry
+        const d = daysUntil(expiry)
+        const stage = d <= 0 ? 'expired' : d <= 7 ? '7d' : '30d'
+        urgent = d <= 0
+        key = `maint:${car.id}:${a.kind}:${expiry}:${stage}`
+        heading = d < 0 ? `${label} ${plate} หมดอายุแล้ว` : d === 0 ? `${label} ${plate} หมดอายุวันนี้` : `${label} ${plate} ใกล้หมดอายุ`
+        const when = `หมดอายุ ${fmtDate(parseDateKey(expiry))}`
+        intro = d < 0 ? `เกินมา ${-d} วัน · ${when}` : d === 0 ? `${when} — ต่ออายุก่อนนำรถออกใช้` : `เหลืออีก ${d} วัน · ${when}`
+      }
+      const kind: EmailKind = urgent ? 'maintenance_overdue' : 'maintenance_due'
+      if ((await db.list('notifications', { bookingId: key, kind })).length) continue
+      const rows: Array<[string, string]> = [['รถ', carLabel(car)]]
+      const note = 'ต่ออายุหรือเช็กระยะแล้ว บันทึกในแท็บ "ซ่อมบำรุง & พ.ร.บ." ระบบจะหยุดเตือนเอง'
+      const text = [heading, '', intro, '', ...rows.map(([k, v]) => `${k}: ${v}`), '', note].join('\n')
+      await deliver({ kind, bookingId: key, to: admins, cc: [], subject: `[FleetGo MCS] ${heading}`, text })
+      sent++
+    }
+    return sent
   },
 
-  /** อีเมลล่าสุดของการจองนี้ (ใช้แสดง "ส่งอีเมลแล้ว") */
+  /** แจ้งเตือนของผู้ใช้ย้อนหลัง 30 วัน หรือเฉพาะที่ใหม่กว่า since (ล่าสุดก่อน) — GET /notifications?recipient=&createdAfter= */
+  async inbox(email: string, since?: string): Promise<EmailMessage[]> {
+    const createdAfter = since ?? new Date(Date.now() - INBOX_DAYS * 86_400_000).toISOString()
+    const rows = await db.list('notifications', { recipient: email.toLowerCase(), createdAfter })
+    return rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  },
+
+  /** แจ้งเตือนล่าสุดของการจองนี้ (ใช้แสดง "ส่งแล้ว") */
   async latestFor(bookingId: string, kind: EmailKind): Promise<EmailMessage | undefined> {
-    return readOutbox().find((m) => m.bookingId === bookingId && m.kind === kind)
+    const rows = await db.list('notifications', { bookingId, kind })
+    return rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
   },
 }
 

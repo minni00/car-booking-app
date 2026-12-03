@@ -1,4 +1,5 @@
 import { CalendarPlus, ChevronRight, MapPin, Search, Users } from 'lucide-react'
+import { ActionCenter } from '../components/ActionCenter'
 import { freeHours } from '../components/AvailabilityGrid'
 import { BoardingPass } from '../components/BoardingPass'
 import { CarImage } from '../components/CarImage'
@@ -99,6 +100,9 @@ export function HomePage() {
             {branch?.name ?? 'ทุกสาขา'}
           </Link>
         </p>
+
+        {/* เรื่องที่ต้องจัดการ (ยังไม่คืนรถ / รถไม่พร้อม / พ.ร.บ. ฯลฯ) — ไม่มีก็ไม่แสดง */}
+        <ActionCenter branchId={branch?.id ?? null} />
 
         {/* รายการถัดไป */}
         <section className="mt-7">

@@ -1,4 +1,4 @@
-import { AlertTriangle, CircleAlert, FileSpreadsheet, Pencil, Plus, Wrench } from 'lucide-react'
+import { AlertTriangle, CircleAlert, Pencil, Plus, Wrench } from 'lucide-react'
 import { useState } from 'react'
 import { AttachmentInput, AttachmentThumb, AttachmentViewer } from '../../components/Attachments'
 import { errorMessage, useToast } from '../../components/Toast'
@@ -12,7 +12,7 @@ import { MAINTENANCE_TYPE_LABEL, maintenanceService, type MaintenanceAlert, type
 import { settingsService } from '../../services/settingsService'
 import type { Car, MaintenanceRecord, MaintenanceType } from '../../types'
 import { useBranchScope } from './branchScope'
-import { DeleteButton, ExportPreviewModal, MobileCard, MobileMeta, Table, Td, Toolbar } from './shared'
+import { DeleteButton, ExportButton, ExportPreviewModal, MobileActions, MobileCard, Table, Td } from './shared'
 
 type Editing = { record: MaintenanceRecord | null; preset?: Partial<MaintenanceInput> }
 
@@ -67,7 +67,7 @@ export function MaintenanceTab() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 md:space-y-6">
       <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-line md:grid-cols-4">
         <Stat label={`ค่าใช้จ่ายปี ${year + 543}`} value={fmtBaht(yearCost)} />
         <Stat label="รายการซ่อมทั้งหมด" value={records.length} />
@@ -80,19 +80,19 @@ export function MaintenanceTab() {
         {alerts.length === 0 ? (
           <p className="px-5 py-6 text-sm text-muted">ไม่มีรายการที่ต้องดำเนินการ</p>
         ) : (
-          <ul className="grid gap-x-8 gap-y-6 p-5 md:grid-cols-2 xl:grid-cols-3">
+          <ul className="divide-y divide-line md:grid md:grid-cols-2 md:gap-x-8 md:gap-y-6 md:divide-y-0 md:p-5 xl:grid-cols-3">
             {alerts.map((a, i) => {
               const car = carOf(a.carId)
               return (
-                <li key={`${a.carId}-${a.kind}-${i}`} className={cn('flex flex-col border-l-2 py-1 pl-4', a.level === 'overdue' ? 'border-red-500' : 'border-amber-500')}>
+                <li key={`${a.carId}-${a.kind}-${i}`} className={cn('flex flex-col border-l-[3px] py-3 pr-4 pl-3.5 md:border-l-2 md:py-1 md:pr-0 md:pl-4', a.level === 'overdue' ? 'border-red-500' : 'border-amber-500')}>
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <p className={cn('font-semibold', a.level === 'overdue' ? 'text-red-700' : 'text-ink')}>{a.title}</p>
-                      <p className="text-sm text-muted">{a.detail}</p>
+                      <p className={cn('text-[14.5px] leading-snug font-semibold md:text-base', a.level === 'overdue' ? 'text-red-700' : 'text-ink')}>{a.title}</p>
+                      <p className="text-[13px] text-muted md:text-sm">{a.detail}</p>
                     </div>
                     {car && <Plate plate={car.plate} size="sm" />}
                   </div>
-                  <div className="mt-3 flex flex-wrap gap-2">
+                  <div className="mt-2 flex flex-wrap gap-2 md:mt-3">
                     <Button size="sm" variant="secondary" icon={Plus} onClick={() => quickFix(a)}>บันทึกรายการ</Button>
                     {car && a.kind === 'service' && car.status === 'available' && (
                       <Button size="sm" variant="ghost" icon={Wrench} onClick={() => void setMaintenance(car)}>ปิดซ่อม</Button>
@@ -106,13 +106,13 @@ export function MaintenanceTab() {
       </Card>
 
       <div>
-        <Toolbar>
-          <h2 className="text-lg font-semibold">ประวัติซ่อมบำรุง</h2>
-          <div className="flex gap-2">
-            <Button variant="secondary" icon={FileSpreadsheet} onClick={() => setExportOpen(true)} disabled={!records.length}>Export Excel</Button>
-            <Button icon={Plus} onClick={() => setEditing({ record: null })}>บันทึกซ่อมใหม่</Button>
+        <div className="mb-3 flex items-center justify-between gap-3 md:mb-4">
+          <h2 className="text-[17px] font-semibold md:text-lg">ประวัติซ่อมบำรุง <span className="num text-sm font-normal text-muted">{records.length}</span></h2>
+          <div className="flex shrink-0 gap-2">
+            <ExportButton onClick={() => setExportOpen(true)} disabled={!records.length} />
+            <Button icon={Plus} onClick={() => setEditing({ record: null })}><span className="md:hidden">บันทึกซ่อม</span><span className="max-md:hidden">บันทึกซ่อมใหม่</span></Button>
           </div>
-        </Toolbar>
+        </div>
         <Table
           head={['วันที่', 'รถ', 'ประเภท', 'รายละเอียด', 'อู่ / ผู้ให้บริการ', 'เลขไมล์', 'ค่าใช้จ่าย', 'ไฟล์', '']}
           empty={!records.length}
@@ -121,33 +121,31 @@ export function MaintenanceTab() {
             return (
               <MobileCard key={r.id}>
                 <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge>{MAINTENANCE_TYPE_LABEL[r.type]}</Badge>
-                      {car && <Plate plate={car.plate} size="sm" />}
-                    </div>
-                    <p className="mt-2 font-medium">{r.description}</p>
-                  </div>
-                  <p className="shrink-0 font-display text-lg font-semibold">{fmtBaht(r.cost)}</p>
+                  <p className="min-w-0 leading-snug font-semibold">{r.description}</p>
+                  <p className="num shrink-0 font-semibold">{fmtBaht(r.cost)}</p>
                 </div>
-                <MobileMeta
-                  items={[
-                    ['วันที่', fmtDate(r.date)],
-                    ['เลขไมล์', fmtKm(r.mileage)],
-                    ['อู่ / ผู้ให้บริการ', r.vendor || '—'],
-                    ...(r.nextDueDate ? ([['หมดอายุใหม่', fmtDate(r.nextDueDate)]] as Array<[string, string]>) : []),
-                  ]}
-                />
-                <div className="mt-4 flex items-center justify-between gap-3 border-t border-line pt-3">
+                <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-muted">
+                  <Badge>{MAINTENANCE_TYPE_LABEL[r.type]}</Badge>
+                  {car && <Plate plate={car.plate} size="sm" />}
+                  <span className="num">{fmtDate(r.date)} · {fmtKm(r.mileage)}</span>
+                </div>
+                {(r.vendor || r.nextDueDate) && (
+                  <p className="mt-1 text-[12.5px] text-muted">
+                    {r.vendor}
+                    {r.vendor && r.nextDueDate && ' · '}
+                    {r.nextDueDate && <>หมดอายุใหม่ <span className="num">{fmtDate(r.nextDueDate)}</span></>}
+                  </p>
+                )}
+                <MobileActions>
                   {r.attachment ? (
-                    <AttachmentViewer attachment={r.attachment} className="gap-2 text-sm text-accent">
+                    <AttachmentViewer attachment={r.attachment} className="gap-2 text-[13px] font-medium text-brand">
                       <AttachmentThumb attachment={r.attachment} className="size-8" /> ดูไฟล์แนบ
                     </AttachmentViewer>
                   ) : (
-                    <span className="text-sm text-muted">ไม่มีไฟล์แนบ</span>
+                    <span />
                   )}
                   <div className="flex items-center gap-1"><Button size="sm" variant="secondary" icon={Pencil} onClick={() => setEditing({ record: r })}>แก้ไข</Button><DeleteButton itemLabel={`${MAINTENANCE_TYPE_LABEL[r.type]} · ${carOf(r.carId)?.plate ?? ''} · ${r.description}`} title="ลบรายการซ่อมนี้?" detail="ข้อมูลเลขไมล์เช็กระยะหรือวันหมดอายุที่อัปเดตในรถไปแล้วจะไม่ถูกย้อนกลับ ไม่สามารถกู้คืนได้" successMessage="ลบรายการซ่อมแล้ว" onConfirm={() => maintenanceService.remove(r.id)} /></div>
-                </div>
+                </MobileActions>
               </MobileCard>
             )
           })}

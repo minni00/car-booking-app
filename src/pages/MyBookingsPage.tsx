@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { BOOKING_STATUS_LABEL } from '../components/StatusBadge'
 import { AttachmentViewer } from '../components/Attachments'
 import { errorMessage, useToast } from '../components/Toast'
-import { Button, LinkButton, Loading, Modal, PageHeader, Segmented } from '../components/ui'
+import { Button, Input, LinkButton, Loading, Modal, PageHeader, Segmented } from '../components/ui'
 import { useCurrentUser } from '../context/AuthContext'
 import { fmtDateShort, fmtDateTime, fmtRange, fmtTime } from '../lib/date'
 import { cn, fmtBaht, fmtKm } from '../lib/format'
@@ -20,6 +20,10 @@ import { CarWaitNotice } from '../components/CarWaitNotice'
 
 type Tab = 'queue' | 'history' | 'tickets'
 
+/** เหตุผลยกเลิกที่พบบ่อย — แตะเลือกได้ทันที ไม่ต้องพิมพ์ */
+const CANCEL_REASONS = ['ประชุม/นัดหมายถูกเลื่อน', 'เปลี่ยนแผนการเดินทาง', 'ใช้รถคันอื่นหรือเดินทางวิธีอื่น', 'จองผิดวันหรือเวลา']
+const OTHER = 'อื่น ๆ'
+
 export function MyBookingsPage() {
   const user = useCurrentUser()
   const toast = useToast()
@@ -28,6 +32,14 @@ export function MyBookingsPage() {
   const [tab, setTab] = useState<Tab>(initialTab === 'history' || initialTab === 'tickets' ? initialTab : 'queue')
   const [cancelTarget, setCancelTarget] = useState<Booking | null>(null)
   const [cancelling, setCancelling] = useState(false)
+  const [cancelReason, setCancelReason] = useState<string | null>(null)
+  const [cancelOther, setCancelOther] = useState('')
+  const openCancel = (b: Booking) => {
+    setCancelReason(null)
+    setCancelOther('')
+    setCancelTarget(b)
+  }
+  const reasonText = cancelReason === OTHER ? cancelOther.trim() : (cancelReason ?? '')
 
   // สถานะใกล้คืน / เกินกำหนด อัปเดตตามเวลาปัจจุบัน
   const now = useNow(30_000)
@@ -53,7 +65,7 @@ export function MyBookingsPage() {
     if (!cancelTarget) return
     setCancelling(true)
     try {
-      await bookingService.cancel(cancelTarget.id, user.id)
+      await bookingService.cancel(cancelTarget.id, user.id, reasonText)
       toast('ยกเลิกการจองแล้ว')
       setCancelTarget(null)
     } catch (err) {
@@ -67,7 +79,7 @@ export function MyBookingsPage() {
     <ul className="divide-y divide-line border-y border-line">
       {items.map((b) => {
         const car = carOf(b.carId)
-        return car ? <BookingRow key={b.id} booking={b} info={phase(b)} car={car} users={data.users} userId={user.id} onCancel={withCancel ? () => setCancelTarget(b) : undefined} /> : null
+        return car ? <BookingRow key={b.id} booking={b} info={phase(b)} car={car} users={data.users} userId={user.id} onCancel={withCancel ? () => openCancel(b) : undefined} /> : null
       })}
     </ul>
   )
@@ -129,11 +141,26 @@ export function MyBookingsPage() {
         footer={
           <>
             <Button variant="secondary" onClick={() => setCancelTarget(null)}>ไม่ยกเลิก</Button>
-            <Button variant="danger" onClick={() => void doCancel()} loading={cancelling}>ยืนยันยกเลิก</Button>
+            <Button variant="danger" onClick={() => void doCancel()} loading={cancelling} disabled={!reasonText}>ยืนยันยกเลิก</Button>
           </>
         }
       >
-        {cancelTarget && <p className="text-muted">การจอง {fmtRange(cancelTarget.start, cancelTarget.end)} จะถูกยกเลิกและปล่อยคิวให้ผู้อื่นทันที</p>}
+        {cancelTarget && (
+          <div className="space-y-4">
+            <p className="text-muted">การจอง {fmtRange(cancelTarget.start, cancelTarget.end)} จะถูกยกเลิกและปล่อยคิวให้ผู้อื่นทันที</p>
+            <div>
+              <p className="mb-2 text-sm font-medium">เหตุผลที่ยกเลิก</p>
+              <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="เหตุผลที่ยกเลิก">
+                {[...CANCEL_REASONS, OTHER].map((r) => (
+                  <button key={r} type="button" role="radio" aria-checked={cancelReason === r} onClick={() => setCancelReason(r)} className={cn('min-h-10 rounded-full border px-3.5 text-[13.5px] transition-colors', cancelReason === r ? 'border-brand bg-brand text-white' : 'border-line bg-white text-ink active:bg-paper md:hover:border-ink/30')}>
+                    {r}
+                  </button>
+                ))}
+              </div>
+              {cancelReason === OTHER && <Input autoFocus value={cancelOther} onChange={(e) => setCancelOther(e.target.value)} maxLength={120} placeholder="ระบุเหตุผล" className="mt-3" />}
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   )
@@ -320,6 +347,7 @@ function HistoryRow({ booking: b, info, car, users, userId }: { booking: Booking
             <PhaseNote info={info} />
             {b.status === 'completed' && distance != null && <span className="num text-[12px] text-muted">{fmtKm(distance)}</span>}
             {proxy && <span className="text-[12px] text-muted">{proxy}</span>}
+            {b.status === 'cancelled' && b.cancelReason && <span className="max-w-full truncate text-[12px] text-muted">เหตุผล: {b.cancelReason}</span>}
             {(b.startIssue || b.endIssue) && (
               <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-amber-700">
                 <span className="size-1.5 rounded-full bg-amber-500" />

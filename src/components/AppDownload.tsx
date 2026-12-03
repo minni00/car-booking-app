@@ -1,14 +1,32 @@
-import { Download, RotateCcw, Smartphone } from 'lucide-react'
+import { Download, PlusSquare, RotateCcw, Share, Smartphone } from 'lucide-react'
 import { useState } from 'react'
 import { config } from '../config'
 import { cn } from '../lib/format'
-import { APK_URL, isNativeApp } from '../lib/platform'
+import { APK_URL, isIOSDevice, isNativeApp } from '../lib/platform'
 import { localDataSize, resetMockData } from '../services/dataSource'
 import { Button, Modal } from './ui'
 
-/** ปุ่มดาวน์โหลดแอป Android (.apk) — ซ่อนเมื่อเปิดอยู่ในแอปแล้ว */
+/**
+ * ปุ่มดาวน์โหลดแอป Android (.apk) — ซ่อนเมื่อเปิดอยู่ในแอปแล้ว
+ * iPhone / iPad ติดตั้ง .apk ไม่ได้ → แสดงวิธีเพิ่มลงหน้าจอโฮมจาก Safari แทน
+ */
 export function ApkDownloadLink({ className }: { className?: string }) {
   if (isNativeApp()) return null
+  if (isIOSDevice()) {
+    return (
+      <div className={cn('flex items-start gap-3 rounded-xl border border-line px-4 py-3', className)}>
+        <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-brand text-white">
+          <Smartphone className="size-5" strokeWidth={1.75} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-[15px] font-medium">ติดตั้ง FleetGo MCS บน iPhone</span>
+          <span className="mt-0.5 flex flex-wrap items-center gap-x-1 text-[13px] leading-relaxed text-muted">
+            เปิดใน Safari แล้วแตะ <Share className="inline size-3.5 text-brand" strokeWidth={2} aria-label="แชร์" /> แชร์ → <PlusSquare className="inline size-3.5 text-brand" strokeWidth={2} aria-hidden /> เพิ่มไปยังหน้าจอโฮม
+          </span>
+        </span>
+      </div>
+    )
+  }
   return (
     <a
       href={APK_URL}

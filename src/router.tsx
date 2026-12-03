@@ -22,6 +22,8 @@ export function navigate(to: string, opts: { replace?: boolean } = {}): void {
   else history.pushState(null, '', to)
   notify()
   window.scrollTo({ top: 0 })
+  // แนวนอนบนจอสัมผัส: หน้าเลื่อนภายใน #root (ดู index.css html.tl)
+  document.getElementById('root')?.scrollTo({ top: 0 })
 }
 
 export function useLocation(): { pathname: string; search: URLSearchParams } {

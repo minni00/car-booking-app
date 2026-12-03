@@ -1,8 +1,9 @@
 import { AlertTriangle, ExternalLink, ImageIcon, MapPin, StickyNote } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { fmtDateTime } from '../lib/date'
-import { cn } from '../lib/format'
-import type { Attachment, Booking, GeoPoint, TripIssue } from '../types'
+import { cn, fmtBaht } from '../lib/format'
+import { fuelLogs } from '../lib/fuel'
+import type { Attachment, Booking, GeoPoint, RoadIssue, TripIssue } from '../types'
 import { hasCoords } from '../types'
 import { AttachmentThumb, AttachmentViewer } from './Attachments'
 import { LazyTripMap } from './LazyMap'
@@ -55,19 +56,40 @@ export function Photo({ attachment, label }: { attachment: Attachment; label: st
   )
 }
 
-export function IssueCard({ issue, when, time }: { issue: TripIssue; when: string; time?: string }) {
+export function IssueCard({ issue, when, time }: { issue: TripIssue | RoadIssue; when: string; time?: string }) {
+  const acc = 'kind' in issue && issue.kind === 'accident' ? (issue.accident ?? { injured: false }) : null
   return (
-    <div className="rounded-xl border border-amber-300 bg-amber-50/60 p-4">
-      <p className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-sm font-semibold text-amber-900">
+    <div className={cn('rounded-xl border p-4', acc ? 'border-red-300 bg-red-50/60' : 'border-amber-300 bg-amber-50/60')}>
+      <p className={cn('flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-sm font-semibold', acc ? 'text-red-800' : 'text-amber-900')}>
         {when}
-        {time && <span className="num text-[12px] font-normal text-amber-800/80">{fmtDateTime(time)}</span>}
+        {time && <span className={cn('num text-[12px] font-normal', acc ? 'text-red-800/80' : 'text-amber-800/80')}>{fmtDateTime(time)}</span>}
       </p>
+      {acc && (
+        <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[13px]">
+          <dt className="text-muted">ผู้บาดเจ็บ</dt>
+          <dd className={cn('font-medium', acc.injured && 'text-red-700')}>{acc.injured ? 'มีผู้บาดเจ็บ' : 'ไม่มี'}</dd>
+          <dt className="text-muted">คู่กรณี</dt>
+          <dd className="break-words">{acc.otherParty || 'ไม่มี / ไม่ระบุ'}</dd>
+          <dt className="text-muted">เลขเคลม</dt>
+          <dd className="num">{acc.claimNo || 'ยังไม่ได้รับ'}</dd>
+          {acc.gps && (
+            <>
+              <dt className="text-muted">ที่เกิดเหตุ</dt>
+              <dd>
+                <a href={mapsUrl(acc.gps)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-brand">
+                  เปิดแผนที่ <ExternalLink className="size-3.5" />
+                </a>
+              </dd>
+            </>
+          )}
+        </dl>
+      )}
       <p className="mt-1 text-sm leading-[1.65] break-words whitespace-pre-line text-ink/90">{issue.note || '—'}</p>
       {issue.photos.length > 0 && (
         <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-4">
           {issue.photos.map((p, i) => (
             <AttachmentViewer key={p.id} attachment={p} title={`${when} · รูปที่ ${i + 1}`} className="block w-full">
-              <AttachmentThumb attachment={p} className="aspect-square h-auto w-full border border-amber-200" />
+              <AttachmentThumb attachment={p} className={cn('aspect-square h-auto w-full border', acc ? 'border-red-200' : 'border-amber-200')} />
             </AttachmentViewer>
           ))}
         </div>
@@ -84,14 +106,17 @@ export function TripDetails({ booking: b, className }: { booking: Booking; class
   const spots = tripSpots(b)
   const issues: Array<[string, TripIssue, string | undefined]> = []
   if (b.startIssue) issues.push(['แจ้งตอนเริ่มใช้รถ', b.startIssue, b.actualStart])
-  for (const [i, r] of (b.roadIssues ?? []).entries()) issues.push([`แจ้งรถเสีย/มีปัญหา ระหว่างใช้รถ${(b.roadIssues?.length ?? 0) > 1 ? ` #${i + 1}` : ''}`, r, r.at])
+  for (const [i, r] of (b.roadIssues ?? []).entries()) issues.push([`${r.kind === 'accident' ? 'อุบัติเหตุ' : 'แจ้งรถเสีย/มีปัญหา'} ระหว่างใช้รถ${(b.roadIssues?.length ?? 0) > 1 ? ` #${i + 1}` : ''}`, r, r.at])
   if (b.endIssue) issues.push(['แจ้งตอนคืนรถ', b.endIssue, b.actualEnd])
   const photos: Array<[Attachment, string]> = [
     ...(b.startOdometerPhoto ? [[b.startOdometerPhoto, 'เลขไมล์ตอนเริ่ม'] as [Attachment, string]] : []),
     ...(b.endOdometerPhoto ? [[b.endOdometerPhoto, 'เลขไมล์ตอนคืน'] as [Attachment, string]] : []),
     ...(b.startPhotos ?? []).map((p, i) => [p, `รูปรถก่อนใช้ ${i + 1}`] as [Attachment, string]),
     ...(b.endPhotos ?? []).map((p, i) => [p, `รูปรถหลังใช้ ${i + 1}`] as [Attachment, string]),
-    ...(b.fuelSlip ? [[b.fuelSlip, 'สลิปน้ำมัน'] as [Attachment, string]] : []),
+    ...fuelLogs(b).flatMap((f) => [
+      ...(f.slip ? [[f.slip, `ใบเสร็จน้ำมัน ${fmtBaht(f.amount)}`] as [Attachment, string]] : []),
+      ...(f.odometerPhoto ? [[f.odometerPhoto, `ไมล์ตอนเติม${f.mileage != null ? ` ${f.mileage.toLocaleString('th-TH')}` : ''}`] as [Attachment, string]] : []),
+    ]),
   ]
 
   return (

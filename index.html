@@ -8,6 +8,54 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png?v=3" />
     <link rel="icon" type="image/png" sizes="64x64" href="/favicon-64x64.png?v=3" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <script>
+      // จอสัมผัส (มือถือ / iPad / แท็บเล็ต)
+      // - แท็บเล็ต (ด้านสั้น ≥600px): ขยายทั้งหน้า 20% โดยบอกเบราว์เซอร์ว่าหน้ากว้างน้อยลง (ทุกอย่างใหญ่ขึ้นเท่ากัน)
+      // - แนวนอน (html.tl): ย่อหน้าจอแนวตั้งทั้งหน้าให้พอดีความสูงจอ เห็นรายการเท่าแนวตั้ง (แบบ Shopee)
+      //   เลย์เอาต์อิงขนาดแนวตั้ง (class bp-*) · --app-w/--app-h = ขนาดหน้าแนวตั้ง · --frame-scale = อัตราย่อ
+      // - WebView ที่ไม่รองรับความกว้าง viewport (แอป Android) → ใช้ CSS zoom แทน (.tablet-zoom)
+      ;(function () {
+        try {
+          if (!matchMedia('(hover: none) and (pointer: coarse)').matches) return;
+          var root = document.documentElement;
+          var meta = document.querySelector('meta[name="viewport"]');
+          var land = matchMedia('(orientation: landscape)');
+          var BPS = [['bp-sm', 640], ['bp-md', 768], ['bp-lg', 1024], ['bp-xl', 1280], ['bp-2xl', 1536]];
+          var expected = 0;
+          function apply() {
+            var short = Math.min(screen.width, screen.height);
+            var long = Math.max(screen.width, screen.height);
+            var scale = short >= 600 ? 1.2 : 1;
+            var appW = Math.round(short / scale);
+            var landscape = land.matches;
+            if (scale !== 1) {
+              expected = Math.round((landscape ? long : short) / scale);
+              meta.setAttribute('content', 'width=' + expected + ', viewport-fit=cover');
+            }
+            root.style.setProperty('--app-w', appW + 'px');
+            root.style.setProperty('--app-h', Math.round(long / scale) + 'px');
+            root.classList.toggle('tl', landscape);
+            for (var i = 0; i < BPS.length; i++) root.classList.toggle(BPS[i][0], appW >= BPS[i][1]);
+          }
+          function fit() {
+            // อัตราย่อ = ความสูงจอที่ใช้ได้จริง ÷ ความสูงหน้าแนวตั้ง (รวมแถบเบราว์เซอร์ที่กินพื้นที่)
+            var h = Math.round(long / (short >= 600 ? 1.2 : 1));
+            if (root.classList.contains('tablet-zoom')) h = h * 1.2;
+            root.style.setProperty('--frame-scale', String(Math.min(1, window.innerHeight / h)));
+          }
+          var short = Math.min(screen.width, screen.height), long = Math.max(screen.width, screen.height);
+          apply();
+          fit();
+          addEventListener('resize', fit);
+          if (land.addEventListener) land.addEventListener('change', apply);
+          else land.addListener(apply);
+          addEventListener('orientationchange', function () { setTimeout(apply, 60); });
+          requestAnimationFrame(function () {
+            if (expected && window.innerWidth > expected + 8) { root.classList.add('tablet-zoom'); fit(); }
+          });
+        } catch (e) {}
+      })();
+    </script>
     <meta name="theme-color" content="#003D7C" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -79,7 +127,8 @@
       <p>ตรวจสอบ Wi-Fi หรือข้อมูลมือถือ แล้วแตะลองใหม่อีกครั้ง</p>
       <button type="button" onclick="window.__fleetgoRetry()">ลองใหม่อีกครั้ง</button>
     </div>
-    <div id="root"></div>
+    <!-- #frame: แนวนอนบนจอสัมผัส ย่อหน้าจอแนวตั้งทั้งหน้าให้พอดีความสูง (แบบแอป Shopee) — ปกติไม่มีผลอะไร -->
+    <div id="frame"><div id="root"></div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

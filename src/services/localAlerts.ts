@@ -1,24 +1,20 @@
 import { Capacitor } from '@capacitor/core'
 import { LocalNotifications } from '@capacitor/local-notifications'
 import { navigate } from '../router'
-import type { Booking } from '../types'
-import { fmtBangkok, isInUse, OVERDUE_DEFAULTS } from './overdueRules'
+import type { Booking, Settings } from '../types'
+import { alertMinutes, fmtBangkok, fmtOverdue, isInUse } from './overdueRules'
 
 /**
  * แจ้งเตือนเด้งบนเครื่องของผู้ขับ — ไม่ต้องมีเซิร์ฟเวอร์
  * ตั้งเวลาไว้ในเครื่อง (ตามกติกาเดียวกับ overdueRules):
- *   รอใช้รถ  → ก่อนเวลารับรถ 30 นาที
- *   กำลังใช้ → ก่อนเวลาคืน 30 นาที · เกินเวลา 15 นาที
- * - แอป Android: ตั้งเวลาผ่านระบบ แม้ปิดแอปก็ยังเด้ง
+ *   รอใช้รถ  → ก่อนเวลารับรถ · กำลังใช้ → ก่อนเวลาคืน · เกินเวลา (นาทีตามหน้าตั้งค่า)
+ * - แอป Android / iOS: ตั้งเวลาผ่านระบบ แม้ปิดแอปก็ยังเด้ง
  * - เว็บ/PWA: เด้งได้ขณะเปิดแอปค้างไว้ (เบราว์เซอร์ไม่รองรับการตั้งเวลาล่วงหน้า)
  * คืนรถหรือขยายเวลา → ตั้งใหม่/ยกเลิกให้อัตโนมัติจากข้อมูลการจองล่าสุด (ไม่แตะระบบจอง/คืนรถ)
  */
 
 const native = Capacitor.isNativePlatform()
 const MIN = 60_000
-const AFTER = OVERDUE_DEFAULTS.overdueNotifyMinutes * MIN
-const PICKUP_BEFORE = OVERDUE_DEFAULTS.pickupReminderMinutes * MIN
-const RETURN_BEFORE = OVERDUE_DEFAULTS.returnReminderMinutes * MIN
 
 interface Planned {
   /** คีย์ต่อเหตุการณ์ เช่น bk-1001:pickup_soon */
@@ -36,17 +32,19 @@ const numId = (s: string) => {
   return Math.abs(h) || 1
 }
 
-function plans(b: Booking, carLabel: string): Planned[] {
+function plans(b: Booking, carLabel: string, settings?: Partial<Settings> | null): Planned[] {
+  const m = alertMinutes(settings)
+  const label = (min: number) => fmtOverdue(min * MIN)
   const start = new Date(b.start).getTime()
   const end = new Date(b.end).getTime()
   const mk = (kind: string, at: number, title: string, body: string): Planned => ({ key: `${b.id}:${kind}`, bookingId: b.id, at, title, body })
   if (b.status === 'upcoming') {
-    return [mk('pickup_soon', start - PICKUP_BEFORE, 'อีก 30 นาทีถึงเวลารับรถ', `${carLabel} · รับรถ ${fmtBangkok(b.start)} น.`)]
+    return [mk('pickup_soon', start - m.pickup * MIN, `อีก ${label(m.pickup)}ถึงเวลารับรถ`, `${carLabel} · รับรถ ${fmtBangkok(b.start)} น.`)]
   }
   if (!isInUse(b)) return []
   return [
-    mk('return_soon', end - RETURN_BEFORE, 'อีก 30 นาทีถึงเวลาคืนรถ', `${carLabel} · คืนรถ ${fmtBangkok(b.end)} น. ต้องการใช้ต่อ ขอขยายเวลาในแอป`),
-    mk('overdue', end + AFTER, 'ใช้รถเกินเวลา 15 นาที', `${carLabel} · คืนตามกำหนด ${fmtBangkok(b.end)} น. กรุณาคืนรถโดยเร็ว หรือขอขยายเวลาในแอป`),
+    mk('return_soon', end - m.return * MIN, `อีก ${label(m.return)}ถึงเวลาคืนรถ`, `${carLabel} · คืนรถ ${fmtBangkok(b.end)} น. ต้องการใช้ต่อ ขอขยายเวลาในแอป`),
+    mk('overdue', end + m.overdue * MIN, `ใช้รถเกินเวลา ${label(m.overdue)}`, `${carLabel} · คืนตามกำหนด ${fmtBangkok(b.end)} น. กรุณาคืนรถโดยเร็ว หรือขอขยายเวลาในแอป`),
   ]
 }
 
@@ -112,7 +110,7 @@ function syncWeb(wanted: Planned[]) {
   }
 }
 
-// ---------- Android: ตั้งเวลาผ่านระบบ ----------
+// ---------- แอป Android / iOS: ตั้งเวลาผ่านระบบ ----------
 const NATIVE_KEY = 'fleetgo.localAlerts'
 /** ช่องแจ้งเตือนระดับสูง — Android แสดงเป็นแบนเนอร์เด้งทับแอปอื่น (heads-up) พร้อมเสียง/สั่น และขึ้นบนหน้าจอล็อก */
 const CHANNEL = 'fleetgo-overdue'
@@ -122,7 +120,9 @@ async function syncNative(wanted: Planned[]) {
   if ((await alertPermission()) !== 'granted') return
   if (!listening) {
     listening = true
-    await LocalNotifications.createChannel({ id: CHANNEL, name: 'แจ้งเตือนการใช้รถ', description: 'ก่อนเวลารับรถ ก่อนเวลาคืน และเมื่อใช้รถเกินเวลา', importance: 5, visibility: 1, vibration: true, lights: true })
+    // ช่องแจ้งเตือน (channel) มีเฉพาะ Android — iOS ไม่รองรับ เรียกแล้วจะ error
+    if (Capacitor.getPlatform() === 'android')
+      await LocalNotifications.createChannel({ id: CHANNEL, name: 'แจ้งเตือนการใช้รถ', description: 'ก่อนเวลารับรถ ก่อนเวลาคืน และเมื่อใช้รถเกินเวลา', importance: 5, visibility: 1, vibration: true, lights: true })
     void LocalNotifications.addListener('localNotificationActionPerformed', (e) => {
       const id = e.notification.extra?.bookingId as string | undefined
       if (id) navigate(`/trip/${id}`)
@@ -153,10 +153,10 @@ async function syncNative(wanted: Planned[]) {
  * แก้เวลา/ขยายเวลา = ตั้งใหม่ · เริ่มใช้รถ/คืนรถ/ยกเลิก = ยกเลิกรายการที่ไม่เกี่ยวแล้ว
  * ตั้งล่วงหน้าไม่เกิน 7 วัน (ที่เหลือตั้งเมื่อเปิดแอปครั้งถัดไป)
  */
-export async function syncLocalAlerts(userId: string, bookings: Booking[], carLabel: (carId: string) => string): Promise<void> {
+export async function syncLocalAlerts(userId: string, bookings: Booking[], carLabel: (carId: string) => string, settings?: Partial<Settings> | null): Promise<void> {
   const wanted = bookings
     .filter((b) => b.driverId === userId && (b.status === 'upcoming' || isInUse(b)))
-    .flatMap((b) => plans(b, carLabel(b.carId)))
+    .flatMap((b) => plans(b, carLabel(b.carId), settings))
     .filter((p) => p.at > Date.now() && p.at - Date.now() < 7 * 24 * 60 * MIN)
   try {
     if (native) await syncNative(wanted)

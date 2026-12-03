@@ -114,6 +114,25 @@ export interface TripAlerts {
   dueFor?: string
 }
 export type FuelMethod = 'none' | 'company_card' | 'reimburse'
+/** วิธีจ่ายค่าน้ำมันต่อครั้ง */
+export type FuelPay = Exclude<FuelMethod, 'none'>
+
+/** การเติมน้ำมัน/ชาร์จไฟ 1 ครั้ง (บันทึกได้ตลอดระหว่างใช้รถ) */
+export interface FuelLog {
+  id: string
+  at: string // ISO
+  method: FuelPay
+  /** ยอดเงิน (บาท) */
+  amount: number
+  /** ลิตร หรือ kWh (รถไฟฟ้า) */
+  liters?: number
+  /** เลขไมล์ตอนเติม (บังคับ · รายการเก่าอาจไม่มี) */
+  mileage?: number
+  /** รูปหน้าปัดเลขไมล์ตอนเติม */
+  odometerPhoto?: Attachment | null
+  /** รูปใบเสร็จ/สลิป */
+  slip: Attachment | null
+}
 
 export interface ExtensionRequest {
   id: string
@@ -148,6 +167,9 @@ export interface Booking {
   endPhotos?: Attachment[]
   returnParkingSpot?: string
   returnKeyLocation?: string
+  /** การเติมน้ำมันระหว่างใช้รถ (หลายครั้ง) — รายการเก่าใช้ fuelMethod/fuelAmount/fuelSlip (ครั้งเดียว) */
+  fuelLogs?: FuelLog[]
+  /** แบบเก่า: บันทึกครั้งเดียวตอนคืนรถ · รายการใหม่ = 'none' เมื่อไม่ได้เติมเลย */
   fuelMethod?: FuelMethod
   fuelAmount?: number
   fuelSlip?: Attachment | null
@@ -158,8 +180,8 @@ export interface Booking {
   /** แจ้งปัญหา/รอยบนรถ (ไม่บังคับ) */
   startIssue?: TripIssue | null
   endIssue?: TripIssue | null
-  /** แจ้งรถเสีย/มีปัญหาระหว่างใช้รถ */
-  roadIssues?: Array<TripIssue & { at: string }>
+  /** แจ้งรถเสีย/มีปัญหา หรืออุบัติเหตุ ระหว่างใช้รถ */
+  roadIssues?: RoadIssue[]
   /** หมายเหตุตอนเริ่มใช้รถ (ไม่บังคับ) */
   startNote?: string | null
   /** หมายเหตุตอนคืนรถ — บังคับเมื่อคืนเกินกำหนด (เหตุผลที่คืนช้า) */
@@ -171,7 +193,28 @@ export interface Booking {
   /** นาทีที่คืนเกินกำหนด (บันทึกตอนคืนรถ) */
   overdueMinutes?: number | null
   alerts?: TripAlerts
+
+  // --- ยกเลิก ---
+  /** เหตุผลที่ยกเลิก (รายการเก่าอาจไม่มี) */
+  cancelReason?: string | null
+  cancelledById?: string | null
+  cancelledAt?: string | null
 }
+
+/** ข้อมูลเพิ่มเติมเมื่อแจ้งอุบัติเหตุ */
+export interface AccidentInfo {
+  /** มีผู้บาดเจ็บหรือไม่ */
+  injured: boolean
+  /** ทะเบียน/ชื่อคู่กรณี (ไม่มีคู่กรณี = ว่าง) */
+  otherParty?: string
+  /** เลขรับแจ้ง/เลขเคลมจากบริษัทประกัน (ยังไม่มีก็ได้) */
+  claimNo?: string
+  /** ตำแหน่งที่เกิดเหตุ (ดึง GPS ให้อัตโนมัติถ้าได้) */
+  gps?: GeoPoint | null
+}
+
+/** การแจ้งระหว่างใช้รถ — รายการเก่าไม่มี kind = รถเสีย/มีปัญหา */
+export type RoadIssue = TripIssue & { at: string; kind?: 'problem' | 'accident'; accident?: AccidentInfo }
 
 /** ปัญหาหรือรอยที่พบบนรถ พร้อมรูปประกอบ */
 export interface TripIssue {
@@ -221,10 +264,44 @@ export interface Settings {
   dayStartHour: number
   dayEndHour: number
   serviceIntervalKm: number
+  /** เตือนก่อนถึงเวลารับรถกี่นาที (ค่าเริ่มต้น 30) */
+  pickupReminderMinutes?: number
   /** เตือนก่อนถึงเวลาคืนรถกี่นาที (ค่าเริ่มต้น 30) */
   returnReminderMinutes?: number
+  /** แจ้งผู้ขับและแอดมินเมื่อใช้รถเกินเวลาครบกี่นาที (ค่าเริ่มต้น 15) */
+  overdueNotifyMinutes?: number
   /** เตือนซ้ำทุกกี่นาทีเมื่อยังไม่คืนรถ (ค่าเริ่มต้น 30) */
   overdueRepeatMinutes?: number
+}
+
+// ---------------- ประวัติการแก้ไข (Audit log) ----------------
+export type AuditEntity = 'booking' | 'car' | 'branch' | 'user' | 'settings' | 'ticket' | 'maintenance' | 'device'
+export type AuditAction = 'create' | 'update' | 'delete' | 'cancel' | 'change_car' | 'status' | 'role' | 'revoke'
+
+/** ฟิลด์ที่เปลี่ยน — เก็บเป็นข้อความที่อ่านได้แล้ว (เช่น ชื่อสาขา ไม่ใช่ id) */
+export interface AuditChange {
+  field: string
+  label: string
+  from: string
+  to: string
+}
+
+export interface AuditLog {
+  id: string
+  /** เวลาที่ทำ (ISO) */
+  createdAt: string
+  actorId: string | null
+  /** ชื่อ/สิทธิ์ผู้ทำ ณ ตอนนั้น */
+  actorName: string
+  actorRole: Role | null
+  entity: AuditEntity
+  entityId: string
+  action: AuditAction
+  /** ชื่อรายการ เช่น ทะเบียนรถ / ชื่อสาขา */
+  label: string
+  changes: AuditChange[]
+  /** เช่น เหตุผลที่ยกเลิก */
+  note?: string | null
 }
 
 export interface Session {
@@ -232,4 +309,47 @@ export interface Session {
   deviceId: string
   provider: 'entra' | 'demo'
   signedInAt: string
+}
+
+// ---------------- แจ้งเตือนในแอป ----------------
+export type EmailKind =
+  // ผู้จอง
+  | 'booking_confirmed'
+  | 'booking_updated'
+  | 'booking_cancelled'
+  | 'car_unavailable'
+  | 'car_changed'
+  | 'extension_approved'
+  | 'trip_reminder'
+  | 'trip_alert'
+  | 'car_returned'
+  // แอดมิน / ผู้ดูแล
+  | 'no_show'
+  | 'car_problem'
+  | 'issue_reported'
+  /** ซ่อมบำรุง/พ.ร.บ./ประกัน ใกล้ถึงกำหนด · เลยกำหนดแล้ว — bookingId เก็บคีย์กันส่งซ้ำ (maint:รถ:เรื่อง:อ้างอิง:ช่วง) */
+  | 'maintenance_due'
+  | 'maintenance_overdue'
+
+/**
+ * แจ้งเตือน 1 แถวต่อผู้รับ 1 คน (ตาราง notifications) — กระดิ่งของแต่ละคนดึงเฉพาะแถวของตัวเอง
+ * ทั้งแอปและ Scheduled Task ฝั่งเซิร์ฟเวอร์เขียนลงตารางเดียวกัน จึงเห็นได้ทุกเครื่อง
+ * แนะนำตั้ง TTL ของตารางให้ลบอัตโนมัติ (เช่น 90 วัน) กันข้อมูลโตไม่สิ้นสุด
+ */
+export interface EmailMessage {
+  id: string
+  /** อีเมลผู้รับของแถวนี้ (ตัวพิมพ์เล็ก) — ใช้กรอง GET /notifications?recipient= */
+  recipient: string
+  kind: EmailKind
+  bookingId: string
+  to: string[]
+  cc: string[]
+  subject: string
+  text: string
+  /** เนื้อหา HTML — มีเฉพาะเมื่อเปิดส่งอีเมล (ปิดไว้ = ไม่เก็บ ประหยัดพื้นที่) */
+  html?: string
+  /** sent = เซิร์ฟเวอร์รับส่งแล้ว, test = แจ้งในแอปอย่างเดียว, failed = ส่งอีเมลไม่สำเร็จ */
+  status: 'sent' | 'test' | 'failed'
+  error?: string
+  createdAt: string
 }

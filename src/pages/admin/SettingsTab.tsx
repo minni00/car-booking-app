@@ -1,7 +1,8 @@
-import { AlarmClock, FileSpreadsheet, Save, Timer, TimerOff } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { AlarmClock, Save, Timer, TimerOff } from 'lucide-react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { TestDataReset } from '../../components/AppDownload'
 import { BookingRules } from '../../components/BookingRules'
+import { config } from '../../config'
 import { errorMessage, useToast } from '../../components/Toast'
 import { Button, Card, CardHeader, Input, Loading, Segmented } from '../../components/ui'
 import { pad, toDateKey } from '../../lib/date'
@@ -9,14 +10,14 @@ import { cn } from '../../lib/format'
 import { downloadCSV } from '../../lib/download'
 import { useQuery } from '../../lib/useQuery'
 import { SETTING_LIMITS, settingsService } from '../../services/settingsService'
-import { OVERDUE_DEFAULTS } from '../../services/overdueRules'
+import { alertMinutes } from '../../services/overdueRules'
 import type { Settings } from '../../types'
-import { ExportPreviewModal } from './shared'
+import { ExportButton, ExportPreviewModal } from './shared'
 
-/** เวลาที่บวกนาทีจาก 12:00 (ใช้แสดงตัวอย่าง) */
+/** เวลาที่บวก/ลบนาทีจาก 12:00 (ใช้แสดงตัวอย่าง) */
 const after12 = (min: number) => {
-  const t = 12 * 60 + Math.max(0, min)
-  return `${pad(Math.floor(t / 60) % 24)}:${pad(t % 60)}`
+  const t = (((12 * 60 + min) % 1440) + 1440) % 1440
+  return `${pad(Math.floor(t / 60))}:${pad(t % 60)}`
 }
 
 export function SettingsTab() {
@@ -24,6 +25,9 @@ export function SettingsTab() {
   const { data, loading } = useQuery(() => settingsService.get())
   const [buffer, setBuffer] = useState<Settings['bufferMinutes']>(0)
   const [noShow, setNoShow] = useState<Settings['noShowMinutes']>(30)
+  const [pickup, setPickup] = useState(30)
+  const [ret, setRet] = useState(30)
+  const [overdue, setOverdue] = useState(15)
   const [busy, setBusy] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
 
@@ -31,22 +35,31 @@ export function SettingsTab() {
     if (!data) return
     setBuffer(data.bufferMinutes)
     setNoShow(data.noShowMinutes)
+    const m = alertMinutes(data)
+    setPickup(m.pickup)
+    setRet(m.return)
+    setOverdue(m.overdue)
   }, [data])
 
   if (loading || !data) return <Loading />
   const bufferValid = inRange(buffer, SETTING_LIMITS.buffer)
   const noShowValid = inRange(noShow, SETTING_LIMITS.noShow)
-  const dirty = buffer !== data.bufferMinutes || noShow !== data.noShowMinutes
+  const saved = alertMinutes(data)
+  const pickupValid = inRange(pickup, SETTING_LIMITS.pickupReminder)
+  const retValid = inRange(ret, SETTING_LIMITS.returnReminder)
+  const overdueValid = inRange(overdue, SETTING_LIMITS.overdueNotify)
+  const dirty = buffer !== data.bufferMinutes || noShow !== data.noShowMinutes || pickup !== saved.pickup || ret !== saved.return || overdue !== saved.overdue
+  const allValid = bufferValid && noShowValid && pickupValid && retValid && overdueValid
   const exportFilename = `fleetgo-settings-${toDateKey()}.csv`
-  const exportHeaders = ['รหัสการตั้งค่า', 'Buffer Time (นาที)', 'ตัดสิทธิ์ No-Show (นาที)', 'เวลาเริ่มวัน', 'เวลาสิ้นสุดวัน', 'รอบเช็กระยะ (กม.)', 'แจ้งเตือนเมื่อเกินกำหนดคืน (นาที)']
-  const exportRows = [[data.id, data.bufferMinutes, data.noShowMinutes, data.dayStartHour, data.dayEndHour, data.serviceIntervalKm, OVERDUE_DEFAULTS.overdueNotifyMinutes]]
+  const exportHeaders = ['รหัสการตั้งค่า', 'Buffer Time (นาที)', 'ตัดสิทธิ์ No-Show (นาที)', 'เวลาเริ่มวัน', 'เวลาสิ้นสุดวัน', 'รอบเช็กระยะ (กม.)', 'เตือนก่อนรับรถ (นาที)', 'เตือนก่อนคืนรถ (นาที)', 'แจ้งเมื่อใช้รถเกินเวลา (นาที)']
+  const exportRows = [[data.id, data.bufferMinutes, data.noShowMinutes, data.dayStartHour, data.dayEndHour, data.serviceIntervalKm, saved.pickup, saved.return, saved.overdue]]
   const confirmExport = () => downloadCSV(exportFilename, exportHeaders, exportRows)
 
   const save = async () => {
     setBusy(true)
     try {
-      await settingsService.update({ bufferMinutes: buffer, noShowMinutes: noShow })
-      toast('บันทึกการตั้งค่าแล้ว มีผลกับการจองใหม่ทันที')
+      await settingsService.update({ bufferMinutes: buffer, noShowMinutes: noShow, pickupReminderMinutes: pickup, returnReminderMinutes: ret, overdueNotifyMinutes: overdue })
+      toast('บันทึกการตั้งค่าแล้ว มีผลทันที')
     } catch (err) {
       toast(errorMessage(err), 'error')
     } finally {
@@ -81,33 +94,36 @@ export function SettingsTab() {
         </Card>
         <Card>
           <CardHeader icon={AlarmClock} title="แจ้งเตือนตามเวลา" subtitle="ระบบตรวจอัตโนมัติ แจ้งครั้งเดียวต่อเหตุการณ์ ไม่เตือนซ้ำ" />
-          <ul className="space-y-1.5 p-5 text-sm">
-            <li>ก่อนเวลารับรถ <span className="num font-medium">{OVERDUE_DEFAULTS.pickupReminderMinutes} นาที</span> — ผู้ขับ</li>
-            <li>ก่อนเวลาคืนรถ <span className="num font-medium">{OVERDUE_DEFAULTS.returnReminderMinutes} นาที</span> — ผู้ขับ</li>
-            <li>ใช้รถเกินเวลา <span className="num font-medium">{OVERDUE_DEFAULTS.overdueNotifyMinutes} นาที</span> — ผู้ขับ และแอดมิน</li>
-          </ul>
+          <div className="divide-y divide-line">
+            <AlertField title="ก่อนเวลารับรถ" who="ผู้ขับ" value={pickup} onChange={setPickup} presets={[15, 30, 60]} limits={SETTING_LIMITS.pickupReminder} example={pickupValid && <>รับรถ 12:00 → เตือนเวลา <b className="num font-medium text-ink">{after12(-pickup)}</b> น.</>} />
+            <AlertField title="ก่อนเวลาคืนรถ" who="ผู้ขับ" value={ret} onChange={setRet} presets={[15, 30, 60]} limits={SETTING_LIMITS.returnReminder} example={retValid && <>คืนรถ 12:00 → เตือนเวลา <b className="num font-medium text-ink">{after12(-ret)}</b> น.</>} />
+            <AlertField title="ใช้รถเกินเวลา" who="ผู้ขับ และแอดมิน" value={overdue} onChange={setOverdue} presets={[5, 15, 30]} limits={SETTING_LIMITS.overdueNotify} example={overdueValid && <>คืนรถ 12:00 ยังไม่คืน → แจ้งเวลา <b className="num font-medium text-ink">{after12(overdue)}</b> น.</>} />
+          </div>
         </Card>
-        <div className="flex flex-wrap gap-2">
-          <Button icon={Save} onClick={() => void save()} loading={busy} disabled={!dirty || !bufferValid || !noShowValid}>
-            บันทึกการตั้งค่า
+        {/* มีการแก้ไข → แถบบันทึกค้างล่างจอ (มือถือ: เหนือเมนูล่าง) กดได้ทันทีไม่ต้องเลื่อนหา */}
+        <div className={cn('flex gap-2', dirty && 'sticky web:bottom-4 app:bottom-[calc(4.75rem+env(safe-area-inset-bottom))] max-md:p-2.5 z-30 rounded-xl border border-line bg-white/95 p-3 shadow-[0_8px_24px_rgba(11,31,58,0.10)] backdrop-blur')}>
+          <Button icon={Save} onClick={() => void save()} loading={busy} disabled={!dirty || !allValid} className="max-md:flex-1">
+            {dirty ? 'บันทึกการตั้งค่า' : 'บันทึกแล้ว'}
           </Button>
-          <Button variant="secondary" icon={FileSpreadsheet} onClick={() => setExportOpen(true)}>
-            Export Excel
-          </Button>
+          <ExportButton onClick={() => setExportOpen(true)} />
+          {dirty && <span className="self-center pl-1 text-[13px] text-amber-700 max-md:hidden">มีการแก้ไขที่ยังไม่บันทึก</span>}
         </div>
-
-        <Card>
-          <CardHeader title="ข้อมูลทดสอบ" subtitle="ข้อมูลทั้งหมดเก็บในเครื่องนี้ (localStorage) จนกว่าจะเชื่อมต่อฐานข้อมูลจริง" />
-          <TestDataReset className="p-5" />
-        </Card>
       </div>
 
-      <Card>
+      <Card className="lg:self-start">
         <CardHeader title="ตัวอย่างกติกาที่พนักงานจะเห็น" subtitle="แสดงในหน้ายืนยันการจอง" />
         <div className="p-5">
           <BookingRules settings={{ ...data, bufferMinutes: bufferValid ? buffer : data.bufferMinutes, noShowMinutes: noShowValid ? noShow : data.noShowMinutes }} />
         </div>
       </Card>
+
+      {/* ข้อมูลทดสอบ — ไว้ท้ายสุด · เชื่อมฐานข้อมูลจริง (VITE_DATA_SOURCE=api) แล้วระบบซ่อนให้อัตโนมัติ */}
+      {config.dataSource === 'mock' && (
+        <Card className="lg:col-span-2">
+          <CardHeader title="ข้อมูลทดสอบ" subtitle="ข้อมูลทั้งหมดเก็บในเครื่องนี้ (localStorage) จนกว่าจะเชื่อมต่อฐานข้อมูลจริง" />
+          <TestDataReset className="p-5" />
+        </Card>
+      )}
       <ExportPreviewModal
         open={exportOpen}
         onClose={() => setExportOpen(false)}
@@ -116,6 +132,20 @@ export function SettingsTab() {
         rows={exportRows}
         onConfirm={confirmExport}
       />
+    </div>
+  )
+}
+
+/** เวลาแจ้งเตือน 1 รายการ: ชื่อ + ผู้รับ + ปุ่มลัด/พิมพ์เอง + ตัวอย่างเวลาจริง */
+function AlertField({ title, who, example, ...field }: { title: string; who: string; example: ReactNode; value: number; onChange: (v: number) => void; presets: number[]; limits: { min: number; max: number } }) {
+  return (
+    <div className="p-5">
+      <div className="mb-3 flex items-baseline justify-between gap-3">
+        <p className="text-[15px] font-semibold">{title}</p>
+        <p className="shrink-0 text-[12px] text-muted">แจ้ง {who}</p>
+      </div>
+      <MinutesField {...field} />
+      {example && <p className="mt-3 text-sm text-muted">{example}</p>}
     </div>
   )
 }

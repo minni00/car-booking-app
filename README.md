@@ -31,35 +31,67 @@ DataSource (src/services/dataSource.ts)           ← จุดสลับจ�
 ### สลับไปใช้ REST API + Azure
 
 1. ตั้ง `VITE_DATA_SOURCE=api` และ `VITE_API_BASE_URL` ใน `.env`
-2. API ต้องมี collection: `users`, `branches`, `devices`, `cars`, `bookings`, `tickets`, `maintenance`, `settings` (โครงสร้างตาม `src/types.ts`)
+2. API ต้องมี collection: `users`, `branches`, `devices`, `cars`, `bookings`, `tickets`, `maintenance`, `settings`, `notifications` (โครงสร้างตาม `src/types.ts`)
 3. Bearer token มาจาก Entra ID อัตโนมัติ เปลี่ยน scope ได้ที่ `API_SCOPES` ใน `src/services/authService.ts`
-4. ไฟล์แนบ: แอปอัปโหลดตรงขึ้น Azure Blob Storage ให้แล้ว — API ต้องมี `POST /files/upload-url` (body `{ name, type, size }`) คืน `{ uploadUrl, url }` โดย `uploadUrl` เป็น SAS สิทธิ์เขียนไฟล์เดียว อายุสั้น
+4. ไฟล์แนบ: แอปอัปโหลดตรงขึ้น Azure Blob Storage ให้แล้ว — API ต้องมี `POST /files/upload-url` (body `{ name, type, size }`) คืน `{ uploadUrl, url }` โดย `uploadUrl` เป็น SAS สิทธิ์เขียนไฟล์เดียว อายุสั้น · เก็บใน container `uploads` ชื่อไฟล์สุ่ม · รูปย่ออัตโนมัติ (~120KB) · PDF เกิน 1 MB ย่ออัตโนมัติให้ ≤ 1 MB โดยยังอ่านชัด (~110–150 dpi สูงสุด 2 MB) · แอปอัปโหลด**ตอนกดบันทึกเท่านั้น** (รูปที่ถ่ายใหม่/ลบ/ไม่ได้บันทึก ไม่ถูกอัปโหลด)
 5. ควรย้าย business logic ที่สำคัญ (ตรวจคิวชน, จับคู่ใบสั่ง) ไปทำซ้ำฝั่ง server ด้วย · No-Show และเกินเวลาตรวจที่ `jobs/overdue-sweep.ts` ที่เดียวแล้ว (โหมด api แอปไม่ตรวจเอง)
 
 #### ตัวกรองที่ API ต้องรองรับ (ลดค่าใช้จ่าย — แอปไม่ดึงทั้งตาราง)
 
-`GET /{collection}?field=value` กรองตามค่าเท่ากัน · ค่าคั่นด้วยจุลภาค = ค่าใดค่าหนึ่ง · `endAfter=ISO` = แถวที่ `end` หรือ `actualEnd` ≥ เวลานั้น
+`GET /{collection}?field=value` กรองตามค่าเท่ากัน · ค่าคั่นด้วยจุลภาค = ค่าใดค่าหนึ่ง · `endAfter=ISO` = แถวที่ `end` หรือ `actualEnd` ≥ เวลานั้น · `startAfter=ISO` / `startBefore=ISO` = แถวที่ `start` หรือ `actualStart` ≥ / < เวลานั้น
 
 | คำขอที่แอปใช้ | ใช้ที่ |
 | --- | --- |
 | `/bookings?status=upcoming,in_progress,overdue` (± `&carId=`) | หน้าแรก, เลือกรถ, ตารางว่าง, ตรวจคิวชน, Scheduled Task |
-| `/bookings?bookedById=` และ `/bookings?driverId=` | การจองของฉัน, กระดิ่ง |
+| `/bookings?bookedById=` และ `/bookings?driverId=` | หน้าการจองของฉัน (รวมประวัติ) |
+| `/bookings?bookedById=&status=upcoming,in_progress,overdue` (และ `driverId=`) | หน้าแรก (สิ่งที่ต้องทำ), แจ้งเตือนบนเครื่อง |
 | `/bookings?status=completed&endAfter=` | ตรวจ No-Show |
 | `/bookings?endAfter=` | แท็บรถของแอดมิน (นับรายการวันนี้) |
-| `/bookings` (ทั้งหมด) | เฉพาะรายงานการใช้รถ / ใบสั่งของแอดมิน |
+| `/bookings?startAfter=&startBefore=` | รายงานการใช้รถ + ส่งออก Excel (เฉพาะช่วงวันที่ที่เลือก) |
+| `/bookings?carId=&startAfter=&startBefore=` | จับคู่ผู้ขับกับใบสั่ง (รถคันเดียว ย้อนหลัง 31 วัน) |
+| `/bookings?id=a,b,c` | หน้าใบสั่ง (เฉพาะรายการที่จับคู่ไว้), ชื่อผู้ใช้รถในกระดิ่ง |
+| `/tickets?matchedDriverId=` (± `&status=notified`) | ใบสั่งของฉัน, หน้าแรก |
+| `/tickets?status=pending` | หน้าแรก/โปรไฟล์ของแอดมิน (ใบสั่งรอแจ้ง) |
+| `/notifications?recipient=&createdAfter=` | กระดิ่งแจ้งเตือน (ย้อนหลัง 30 วัน รีเฟรชทุก 2 นาทีตอนเปิดหน้าจอ) |
+| `POST /notifications` | แอปและ Scheduled Task เขียนแจ้งเตือน 1 แถวต่อผู้รับ |
 
-ให้สร้าง index ที่ `status`, `carId`, `bookedById`, `driverId`, `end` และเปิด gzip/brotli ที่ API
+แจ้งเตือนใช้ในแอปอย่างเดียว (ไม่ส่งอีเมล) — ตาราง `notifications` ควรตั้ง TTL ลบอัตโนมัติ 90 วัน (Cosmos DB ตั้ง Default TTL ที่ container ได้ฟรี) และสร้าง index ที่ `recipient`, `createdAt`
+
+ให้สร้าง index ที่ `status`, `carId`, `bookedById`, `driverId`, `start`, `actualStart`, `end` · ตาราง tickets: `matchedDriverId`, `status` และเปิด gzip/brotli ที่ API
 
 #### แนวทางคุมค่าใช้จ่าย Azure
 
 - ฐานข้อมูลใช้แบบราคาคงที่ (Azure SQL S0 / PostgreSQL B1ms) — แบบ serverless จะไม่ได้หยุดพัก เพราะ Scheduled Task ปลุกทุก 5 นาที
 - รวม API + mail-server + Scheduled Task ไว้ใน App Service เดียว หรือ Azure Functions (Consumption) — ไม่ต้องแยกหลายเครื่อง
-- Blob Storage: ตั้ง Lifecycle ให้ย้ายรูปเก่ากว่า 90 วันไป Cool และลบตามนโยบาย PDPA
+- Blob Storage (ใช้พื้นที่มากที่สุด ~0.5GB/เดือน): **เก็บรูปไว้ตลอด ไม่ลบอัตโนมัติ** ชั้น Hot (รูปเล็ก ย้ายไป Cool/Cold ไม่คุ้มค่าย้ายต่อไฟล์) · soft delete 7 วัน · ปิด versioning · การดึง: หน้ารายการโหลดเฉพาะรูปเล็กเมื่อเลื่อนถึง รูปเต็มโหลดเมื่อกดเปิดเท่านั้น
+- **สคริปต์ตั้งค่าสำเร็จรูป:** [`infra/setup-azure.sh`](infra/setup-azure.sh) — Blob (soft delete/CORS), Cosmos Free Tier 1000 RU/s + ดัชนีเฉพาะฟิลด์ที่ค้นหา ([`infra/cosmos/`](infra/cosmos/)) + TTL แจ้งเตือน 90 วัน, เพดาน log 0.15GB/วัน
 - Application Insights: ตั้ง sampling และ daily cap กันค่า log เกิน
+- **ลดข้อมูลขาออก (egress):**
+  - สร้างทุกบริการ (API / ฐานข้อมูล / Blob) ใน region เดียวกัน — ส่งข้อมูลภายใน region ฟรี
+  - เปิด gzip/brotli ที่ API (JSON เล็กลง 5–10 เท่า)
+  - ลิงก์รูป (`url`) ต้องคงที่ ห้ามสร้าง SAS ใหม่ทุกครั้งที่อ่าน — แอปตั้ง `Cache-Control: max-age=1 ปี` ให้รูปตอนอัปโหลด เครื่องผู้ใช้จึงเปิดซ้ำได้โดยไม่โหลดใหม่
+  - Blob CORS: อนุญาต `PUT` จากโดเมนเว็บ และ header `x-ms-blob-type`, `x-ms-blob-cache-control`, `content-type`
 
 ### Deploy บน Azure Static Web Apps
 
 `public/staticwebapp.config.json` ตั้งค่า SPA fallback ให้แล้ว (รองรับ deep link เช่น `/admin`)
+
+## แอปมือถือ Android + iOS (Capacitor)
+
+โค้ดใน `src/` ชุดเดียวใช้ได้ทั้งเว็บ Android และ iOS ส่วน `android/` กับ `ios/` เป็นแค่โปรเจกต์ห่อแอป ค่าตั้งที่ใช้ร่วมกันอยู่ใน `capacitor.config.ts`
+
+ต้องใส่ `VITE_WEB_URL=https://...` ใน `.env.production` ก่อน แอปทุกเครื่องจะได้โหลดเว็บและใช้ข้อมูลจากเซิร์ฟเวอร์เดียวกัน ถ้ายังไม่ใส่ แอปจะเป็นโหมดทดสอบที่เก็บข้อมูลแยกในแต่ละเครื่อง
+
+| | Android | iOS |
+| --- | --- | --- |
+| อัปเดตไฟล์เว็บเข้าแอป | `npm run android:sync` | `npm run ios:sync` |
+| เปิดใน IDE เพื่อ build | `npm run android:open` (Android Studio, ใช้บน Windows ได้) | `npm run ios:open` (Xcode, **ต้องใช้ Mac**) |
+| สิทธิ์ GPS / กล้อง | `android/app/src/main/AndroidManifest.xml` | `ios/App/App/Info.plist` |
+| แจกแอป | .apk ที่ `/downloads/FleetGo.apk` หรือ Play Store | TestFlight / App Store / Apple Business Manager (ต้องมี Apple Developer) |
+
+ขั้นตอน iOS บน Mac: `npm ci`, `npm run ios:open`, เลือก Team ที่ Signing & Capabilities, ใส่ไอคอน 1024×1024 ที่ `App/Assets.xcassets/AppIcon`, แล้วเลือก Product → Archive
+
+บน iPhone ที่เปิดผ่าน Safari ระบบจะซ่อนปุ่มดาวน์โหลด .apk และแสดงวิธีเพิ่มลงหน้าจอโฮม (PWA) แทน
 
 ## โครงสร้างโฟลเดอร์
 

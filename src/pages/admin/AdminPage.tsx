@@ -1,8 +1,9 @@
-import { Building2, CarFront, ClipboardList, Receipt, Settings2, Users, Wrench, type LucideIcon } from 'lucide-react'
+import { Building2, CarFront, ClipboardList, FileClock, Receipt, Settings2, Users, Wrench, type LucideIcon } from 'lucide-react'
 import { LinkButton } from '../../components/ui'
 import { useAuth } from '../../context/AuthContext'
 import { cn } from '../../lib/format'
 import { navigate, useLocation } from '../../router'
+import { AuditTab } from './AuditTab'
 import { BranchesTab } from './BranchesTab'
 import { BranchPicker, BranchScopeProvider } from './branchScope'
 import { CarsTab } from './CarsTab'
@@ -20,6 +21,7 @@ const ALL_TABS: Array<{ key: string; label: string; short: string; icon: LucideI
   { key: 'maintenance', label: 'ซ่อมบำรุง & พ.ร.บ.', short: 'ซ่อม', icon: Wrench },
   { key: 'branches', label: 'สาขา', short: 'สาขา', icon: Building2 },
   { key: 'settings', label: 'ตั้งค่า Buffer / กติกา', short: 'ตั้งค่า', icon: Settings2 },
+  { key: 'audit', label: 'ประวัติการแก้ไข', short: 'ประวัติ', icon: FileClock },
 ]
 
 /** แท็บที่กรองข้อมูลตามสาขาที่เลือก */
@@ -27,6 +29,7 @@ const BRANCH_SCOPED = new Set(['cars', 'usage', 'tickets', 'maintenance'])
 
 /** Admin Console — route /admin เฉพาะแอดมิน / ผู้ดูแล (เห็นทุกแท็บรวมตั้งค่า) */
 export default function AdminPage() {
+  // แอดมินและผู้ดูแลเห็นทุกแท็บเหมือนกัน — ต่างกันแค่ข้อมูลของบัญชีผู้ดูแล (ซ่อนจากแอดมินในแท็บรายชื่อ/ประวัติ)
   const { isAdmin } = useAuth()
   const { search } = useLocation()
   const TABS = ALL_TABS
@@ -49,8 +52,8 @@ export default function AdminPage() {
       {/* หัวข้อ: มือถือเล็กลง (24px) / iPad+ ใช้ขนาดเดียวกับ PageHeader */}
       <header className="mb-4 flex flex-col gap-3 md:mb-8 md:flex-row md:items-end md:justify-between md:gap-6">
         <div className="min-w-0">
-        <h1 className="text-[24px] leading-tight font-semibold tracking-[-0.02em] md:text-[44px] md:leading-[1.1] md:tracking-[-0.025em]">Admin Console</h1>
-        <p className="mt-1 text-[14px] text-muted md:mt-2 md:text-[15px]">จัดการรถ สาขา ใบสั่ง ผู้ใช้ ซ่อมบำรุง และกติกาการจอง</p>
+        <h1 className="text-[22px] leading-tight font-semibold tracking-[-0.02em] md:text-[44px] md:leading-[1.1] md:tracking-[-0.025em]">Admin Console</h1>
+        <p className="mt-2 hidden text-[15px] text-muted md:block">จัดการรถ สาขา ใบสั่ง ผู้ใช้ ซ่อมบำรุง และกติกาการจอง</p>
         </div>
         {BRANCH_SCOPED.has(tab) && <BranchPicker className="w-full md:w-64 md:shrink-0" />}
       </header>
@@ -75,7 +78,6 @@ export default function AdminPage() {
         })}
       </nav>
       {/* แท็บสาขามีหัวข้อ "สาขาทั้งหมด" ของตัวเองแล้ว — ไม่แสดงชื่อแท็บซ้ำ */}
-      {tab !== 'branches' && <h2 className="mb-3 text-[17px] font-semibold md:hidden">{TABS.find((t) => t.key === tab)?.label}</h2>}
 
       {/* iPad (768–1023px): แท็บแนวนอนชื่อสั้น */}
       <nav className="mb-6 hidden border-b border-line md:flex md:gap-1 lg:hidden" aria-label="เมนูแอดมิน">
@@ -123,6 +125,7 @@ export default function AdminPage() {
           {tab === 'maintenance' && <MaintenanceTab />}
           {tab === 'branches' && <BranchesTab />}
           {tab === 'settings' && <SettingsTab />}
+          {tab === 'audit' && <AuditTab />}
         </div>
       </div>
     </BranchScopeProvider>

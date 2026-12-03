@@ -1,6 +1,7 @@
 import { config } from '../config'
 import { createSeed, DEMO_ADMIN_ID, DEMO_STAFF_ID, DEMO_STAFF_USER, overdueDemoBookings, LEGACY_BRANCH_IDS, SEED_CAR_BRANCH, SEED_TRIP_DETAILS, SEED_CAR_PHOTOS, seedBranches, stockPhoto, type Seed } from '../data/mockData'
 import { emitChange } from './events'
+import { resolvePendingUploads } from './pendingUploads'
 
 /**
  * ===========================================================
@@ -19,9 +20,11 @@ type Row<K extends CollectionName> = Collections[K]
  * ตัวกรองตอนดึงรายการ — ให้ฐานข้อมูลกรองแทนการดึงทั้งตาราง (ลดค่า egress / ค่าอ่านฐานข้อมูล)
  * - ฟิลด์อื่น ๆ: เท่ากับค่า (array = ค่าใดค่าหนึ่ง) เช่น { status: ['upcoming', 'in_progress'], carId: 'car-01' }
  * - endAfter: เฉพาะแถวที่ end หรือ actualEnd ≥ เวลานี้ (ISO)
+ * - createdAfter: เฉพาะแถวที่ createdAt ≥ เวลานี้ (ISO) — เช่น แจ้งเตือนย้อนหลัง 30 วัน
+ * - startAfter / startBefore: แถวที่ start หรือ actualStart ≥ / < เวลานี้ (ISO) — รายงานตามช่วงวันที่ (ผลอาจกว้างกว่าช่วงเล็กน้อย หน้าจอกรองละเอียดอีกชั้น)
  * HTTP: GET /bookings?status=upcoming,in_progress&carId=car-01&endAfter=2026-12-01T00:00:00.000Z
  */
-export type ListQuery = { endAfter?: string } & Record<string, string | string[] | undefined>
+export type ListQuery = { endAfter?: string; createdAfter?: string; startAfter?: string; startBefore?: string } & Record<string, string | string[] | undefined>
 
 function matches(row: object, query?: ListQuery): boolean {
   if (!query) return true
@@ -31,6 +34,12 @@ function matches(row: object, query?: ListQuery): boolean {
     if (key === 'endAfter') {
       const s = want as string
       if (!((typeof r.end === 'string' && r.end >= s) || (typeof r.actualEnd === 'string' && r.actualEnd >= s))) return false
+    } else if (key === 'startAfter' || key === 'startBefore') {
+      const s = want as string
+      const ok = (v: unknown) => typeof v === 'string' && (key === 'startAfter' ? v >= s : v < s)
+      if (!ok(r.start) && !ok(r.actualStart)) return false
+    } else if (key === 'createdAfter') {
+      if (!(typeof r.createdAt === 'string' && r.createdAt >= (want as string))) return false
     } else if (Array.isArray(want) ? !want.includes(r[key] as string) : r[key] !== want) return false
   }
   return true
@@ -65,7 +74,10 @@ const MIGRATION_KEY = 'fleetgo.migrations'
  * - roles-v1: แบ่งสิทธิ์ 3 ระดับ — แอดมินตัวอย่างเดิม (วรรณา) เป็นผู้ดูแล และเพิ่มแอดมินตัวอย่าง (ปิยะ)
  * - car-photos-v1: ใส่รูปรถตัวอย่างให้รถชุดเริ่มต้นที่ยังไม่มีรูป และปรับสีให้ตรงรูป (ถ้ายังเป็นค่าเดิม)
  */
-const MIGRATIONS = ['car-photos-v1', 'no-buffer-v1', 'branches-v1', 'branches-v2', 'trip-details-v1', 'overdue-demo-v1', 'roles-v1']
+const MIGRATIONS = ['car-photos-v1', 'no-buffer-v1', 'branches-v1', 'branches-v2', 'trip-details-v1', 'overdue-demo-v1', 'roles-v1', 'notifications-v1']
+
+/** กล่องแจ้งเตือนเดิม (localStorage) — ย้ายเข้าตาราง notifications ครั้งเดียว */
+const LEGACY_OUTBOX_KEY = 'fleetgo.outbox'
 
 function migrationsDone(): string[] {
   try {
@@ -147,6 +159,20 @@ function migrate(db: Seed): boolean {
     done.push('roles-v1')
     changed = true
   }
+  if (!done.includes('notifications-v1')) {
+    // notifications-v1: ย้ายแจ้งเตือนจากกล่องเดิมในเครื่อง → ตาราง notifications (1 แถวต่อผู้รับ)
+    db.notifications ??= []
+    try {
+      const legacy = JSON.parse(localStorage.getItem(LEGACY_OUTBOX_KEY) ?? '[]') as Array<Omit<Seed['notifications'][number], 'recipient'>>
+      for (const m of legacy)
+        for (const r of new Set([...m.to, ...m.cc].map((e) => e.toLowerCase()))) db.notifications.push({ ...m, html: undefined, id: `${m.id}-${db.notifications.length}`, recipient: r })
+      localStorage.removeItem(LEGACY_OUTBOX_KEY)
+    } catch {
+      // กล่องเดิมเสีย — ข้ามได้ (เป็นข้อมูลทดสอบ)
+    }
+    done.push('notifications-v1')
+    changed = true
+  }
   if (changed) localStorage.setItem(MIGRATION_KEY, JSON.stringify(done))
   return changed
 }
@@ -185,7 +211,8 @@ function createLocalDataSource(): DataSource {
     }
   }
 
-  const table = <K extends CollectionName>(c: K) => load()[c] as Row<K>[]
+  // ตารางที่เพิ่มทีหลัง (เช่น auditLogs) ยังไม่มีในข้อมูลเครื่องเดิม → สร้างว่างให้
+  const table = <K extends CollectionName>(c: K) => ((load() as Record<CollectionName, unknown[]>)[c] ??= []) as Row<K>[]
   const tick = () => new Promise<void>((r) => setTimeout(r, 0))
   const clone = <T,>(v: T): T => structuredClone(v)
 
@@ -302,13 +329,14 @@ function createHttpDataSource(baseUrl: string): DataSource {
       }
     },
     async create(c, item) {
-      const row = await request<Row<typeof c>>(`/${c}`, { method: 'POST', body: JSON.stringify(item) })
+      // ไฟล์ที่แนบในข้อมูลนี้อัปโหลดตอนบันทึกเท่านั้น (ไม่มีไฟล์ค้างจากการถ่ายใหม่/ยกเลิก)
+      const row = await request<Row<typeof c>>(`/${c}`, { method: 'POST', body: JSON.stringify(await resolvePendingUploads(item)) })
       invalidate(c)
       emitChange(c)
       return row
     },
     async update(c, id, patch) {
-      const row = await request<Row<typeof c>>(`/${c}/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) })
+      const row = await request<Row<typeof c>>(`/${c}/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(await resolvePendingUploads(patch)) })
       invalidate(c)
       emitChange(c)
       return row

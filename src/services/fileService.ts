@@ -1,13 +1,14 @@
 import { config } from '../config'
 import type { Attachment } from '../types'
 import { getAuthToken, newId } from './dataSource'
+import { holdUpload, setUploader } from './pendingUploads'
 
 /**
  * โหมด api: อัปโหลดไฟล์ตรงขึ้น Azure Blob Storage แล้วเก็บแค่ลิงก์ในฐานข้อมูล
  * (ไม่เก็บรูปเป็น base64 ในรายการจอง — ฐานข้อมูลเล็กลงมาก และการดึงรายการไม่ต้องลากรูปมาด้วย)
  *  POST {API}/files/upload-url  body { name, type, size }  →  { uploadUrl, url }
  *   - uploadUrl: SAS URL สิทธิ์เขียนไฟล์เดียว อายุสั้น (เช่น 5 นาที)
- *   - url: ลิงก์ที่ใช้แสดงไฟล์ (เช่น ผ่าน API หรือ SAS อ่านอย่างเดียว)
+ *   - url: ลิงก์ที่ใช้แสดงไฟล์ — ต้องเป็นลิงก์คงที่ (ห้ามสร้าง SAS ใหม่ทุกครั้งที่อ่าน ไม่งั้นเครื่องผู้ใช้เก็บรูปไว้ใช้ซ้ำไม่ได้)
  *  แล้ว PUT ไฟล์ไปที่ uploadUrl (x-ms-blob-type: BlockBlob) — ไฟล์ไม่ผ่านเซิร์ฟเวอร์ API จึงไม่เสียค่า compute/egress ของ API
  */
 async function uploadToBlob(blob: Blob, name: string): Promise<string> {
@@ -19,13 +20,24 @@ async function uploadToBlob(blob: Blob, name: string): Promise<string> {
   })
   if (!res.ok) throw new Error('ขอสิทธิ์อัปโหลดไฟล์ไม่สำเร็จ กรุณาลองใหม่')
   const { uploadUrl, url } = (await res.json()) as { uploadUrl: string; url: string }
-  const put = await fetch(uploadUrl, { method: 'PUT', headers: { 'x-ms-blob-type': 'BlockBlob', 'Content-Type': blob.type || 'application/octet-stream' }, body: blob })
+  // ชื่อไฟล์ไม่ซ้ำและไม่ถูกแก้ทับ → ให้เครื่องผู้ใช้เก็บไว้ได้ 1 ปี เปิดดูซ้ำไม่ต้องโหลดจาก Azure อีก (ลดค่าข้อมูลขาออก)
+  const put = await fetch(uploadUrl, {
+    method: 'PUT',
+    headers: { 'x-ms-blob-type': 'BlockBlob', 'x-ms-blob-cache-control': 'private, max-age=31536000, immutable', 'Content-Type': blob.type || 'application/octet-stream' },
+    body: blob,
+  })
   if (!put.ok) throw new Error('อัปโหลดไฟล์ไม่สำเร็จ กรุณาลองใหม่')
   return url
 }
 
-/** เก็บไฟล์: โหมด api → Blob Storage · โหมด mock → Data URL ในเครื่อง */
-const store = (blob: Blob, name: string) => (config.dataSource === 'api' ? uploadToBlob(blob, name) : readAsDataURL(blob))
+setUploader(uploadToBlob)
+
+/**
+ * เก็บไฟล์: โหมด api → พักไว้ในเครื่อง อัปโหลดขึ้น Blob ตอนกดบันทึก (pendingUploads)
+ *   รูปที่ถ่ายใหม่/ลบ/ไม่ได้บันทึก จึงไม่ถูกอัปโหลดเลย — ไม่มีไฟล์ขยะใน Azure
+ * โหมด mock → Data URL ในเครื่อง
+ */
+const store = async (blob: Blob, name: string) => (config.dataSource === 'api' ? holdUpload(blob, name) : readAsDataURL(blob))
 
 /**
  * จัดการไฟล์แนบ (Optional ทั้งหมด)
@@ -33,7 +45,30 @@ const store = (blob: Blob, name: string) => (config.dataSource === 'api' ? uploa
  * ภายหลัง: ขอ SAS URL จาก API → PUT ไฟล์ขึ้น Azure Blob Storage (รูปเต็ม + รูปเล็ก) → เก็บ blob URL ใน `url` / `thumbUrl`
  */
 
+/**
+ * PDF: ไม่เกิน 1 MB เก็บตามต้นฉบับ (คมที่สุด ค้นหาข้อความได้)
+ * ใหญ่กว่านั้น → ย่ออัตโนมัติตอนอัปโหลด (src/lib/pdfShrink.ts) ให้ ≤ 1 MB โดยยังอ่านตัวหนังสือชัด
+ * ถ้าย่อถึงขั้นต่ำที่ยังชัดแล้วยังเกิน 1 MB ยอมให้ถึง 2 MB — ชัดสำคัญกว่าเล็ก
+ */
+const PDF_TARGET_BYTES = 1024 * 1024
 const MAX_PDF_BYTES = 2 * 1024 * 1024
+/** ไฟล์ต้นฉบับใหญ่เกินนี้ไม่รับ (ย่อในมือถือนานเกินไป) */
+const MAX_PDF_INPUT_BYTES = 30 * 1024 * 1024
+
+async function preparePdf(file: File): Promise<Blob> {
+  if (file.size <= PDF_TARGET_BYTES) return file
+  if (file.size > MAX_PDF_INPUT_BYTES) throw new Error('ไฟล์ PDF ใหญ่เกิน 30 MB กรุณาแยกไฟล์ หรือถ่ายรูปเอกสารแทน')
+  let shrunk: Blob | null = null
+  try {
+    const { shrinkPdf } = await import('../lib/pdfShrink')
+    shrunk = await shrinkPdf(file, PDF_TARGET_BYTES)
+  } catch {
+    // เปิดไฟล์ไม่ได้ (เช่น ติดรหัสผ่าน) → ใช้ต้นฉบับถ้าไม่เกินเพดาน
+  }
+  const best = shrunk && shrunk.size < file.size ? shrunk : file
+  if (best.size > MAX_PDF_BYTES) throw new Error('ไฟล์ PDF ใหญ่เกินไปแม้ย่อแล้ว กรุณาแยกไฟล์ หรือถ่ายรูปเอกสารแทน (ระบบย่อรูปให้อัตโนมัติ)')
+  return best
+}
 
 /**
  * การย่อรูป — เล็กที่สุดเท่าที่ยังอ่านเลขไมล์/ทะเบียน/รอยบนตัวรถได้ชัด
@@ -126,10 +161,9 @@ export const fileService = {
     const isImage = file.type.startsWith('image/')
     const isPdf = file.type === 'application/pdf'
     if (!isImage && !isPdf) throw new Error('รองรับเฉพาะไฟล์รูปภาพหรือ PDF')
-    if (isPdf && file.size > MAX_PDF_BYTES) throw new Error('ไฟล์ PDF ต้องไม่เกิน 2 MB ในโหมดทดสอบ')
 
-    // รูปทุกไฟล์ถูกย่อก่อนเก็บ/อัปโหลดเสมอ (PDF เก็บตามเดิม จำกัดขนาด 2 MB)
-    const { full, thumb } = isImage ? await compressImage(file) : { full: file as Blob, thumb: null }
+    // รูปทุกไฟล์ถูกย่อก่อนเก็บ/อัปโหลดเสมอ · PDF ย่อเฉพาะที่เกิน 1 MB
+    const { full, thumb } = isImage ? await compressImage(file) : { full: await preparePdf(file), thumb: null }
     const name = isImage ? renameExt(file.name, full.type) : file.name
     const [url, thumbUrl] = await Promise.all([store(full, name), thumb ? store(thumb, `thumb-${renameExt(file.name, thumb.type)}`) : Promise.resolve(undefined)])
     return {

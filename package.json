@@ -10,6 +10,8 @@
     "preview": "vite preview",
     "android:sync": "npm run build && node -e \"require('fs').rmSync('dist/downloads',{recursive:true,force:true})\" && cap sync android",
     "android:open": "npm run android:sync && cap open android",
+    "ios:sync": "npm run build && node -e \"require('fs').rmSync('dist/downloads',{recursive:true,force:true})\" && cap sync ios",
+    "ios:open": "npm run ios:sync && cap open ios",
     "job:build": "tsc -p tsconfig.jobs.json",
     "job:overdue": "node jobs/dist/jobs/overdue-sweep.js",
     "mail:server": "node --env-file-if-exists=.env.server jobs/dist/jobs/mail-server.js"
@@ -18,10 +20,12 @@
     "@azure/msal-browser": "^5.30.0",
     "@capacitor/android": "^8.6.3",
     "@capacitor/core": "^8.6.3",
+    "@capacitor/ios": "^8.6.3",
     "@capacitor/local-notifications": "^8.3.1",
     "@tailwindcss/vite": "^4.3.5",
     "leaflet": "^1.9.4",
     "lucide-react": "^1.80.0",
+    "pdfjs-dist": "^5.7.284",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tailwindcss": "^4.3.5"
