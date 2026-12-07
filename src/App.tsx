@@ -10,6 +10,7 @@ import { HomePage } from './pages/HomePage'
 import { LoginPage } from './pages/LoginPage'
 import { MyBookingsPage } from './pages/MyBookingsPage'
 import { PrivacyPage } from './pages/PrivacyPage'
+import { HelpPage } from './pages/HelpPage'
 import { ProfilePage } from './pages/ProfilePage'
 import { TripPage } from './pages/TripPage'
 import { matchPath, useLocation } from './router'
@@ -29,6 +30,7 @@ const ROUTES: Route[] = [
   { path: '/trip/:id', render: (p) => <TripPage key={p.id} bookingId={p.id} /> },
   { path: '/profile', render: () => <ProfilePage /> },
   { path: '/privacy', render: () => <PrivacyPage /> },
+  { path: '/help', render: () => <HelpPage /> },
   {
     path: '/admin',
     render: () => (

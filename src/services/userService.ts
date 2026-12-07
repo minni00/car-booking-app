@@ -12,7 +12,15 @@ async function assertCanManage(actorId: string, target: { role: Role } | undefin
   if (nextRole === 'system_admin') throw new Error('ตั้งเป็นผู้ดูแลได้เฉพาะผู้ดูแล')
 }
 
-export type UserInput = Pick<User, 'name' | 'email' | 'department' | 'phone' | 'role'>
+export type UserInput = Pick<User, 'name' | 'email' | 'department' | 'phone' | 'role'> & Partial<Pick<User, 'licenseNo' | 'licenseExpiry'>>
+
+/** ข้อมูลที่พนักงานแก้เองได้ในหน้าโปรไฟล์ */
+export type OwnProfileInput = Pick<User, 'phone'> & Partial<Pick<User, 'licenseNo' | 'licenseExpiry'>>
+
+const cleanLicense = <T extends Partial<Pick<User, 'licenseNo' | 'licenseExpiry'>>>(p: T): T => {
+  if (p.licenseExpiry !== undefined && p.licenseExpiry && !/^\d{4}-\d{2}-\d{2}$/.test(p.licenseExpiry)) throw new Error('วันหมดอายุใบขับขี่ไม่ถูกต้อง')
+  return { ...p, ...(p.licenseNo !== undefined ? { licenseNo: p.licenseNo.trim().slice(0, 30) } : {}) }
+}
 
 export interface EntraProfile {
   oid: string
@@ -40,7 +48,7 @@ export const userService = {
     await assertCanManage(actorId, undefined, input.role)
     if (!input.name.trim() || !input.email.trim()) throw new Error('กรุณากรอกชื่อและอีเมล')
     if (await findByEmail(input.email)) throw new Error('อีเมลนี้มีอยู่ในระบบแล้ว')
-    const user = await db.create('users', { ...input, email: input.email.trim().toLowerCase(), id: newId('u'), createdAt: new Date().toISOString() })
+    const user = await db.create('users', { ...cleanLicense(input), email: input.email.trim().toLowerCase(), id: newId('u'), createdAt: new Date().toISOString() })
     await auditService.record('user', 'create', { id: user.id, after: user })
     return user
   },
@@ -54,7 +62,18 @@ export const userService = {
       patch = { ...patch, email: patch.email.trim().toLowerCase() }
     }
     if (patch.role && patch.role !== 'system_admin') await ensureAnotherAdmin(id)
-    const user = await db.update('users', id, patch)
+    const user = await db.update('users', id, cleanLicense(patch))
+    await auditService.record('user', 'update', { id, before: target, after: user })
+    return user
+  },
+
+  /** พนักงานแก้ข้อมูลของตัวเอง: เบอร์โทร และใบขับขี่ (ชื่อ/อีเมล/แผนก/สิทธิ์ แก้ได้เฉพาะแอดมิน) */
+  async updateOwnProfile(id: string, input: OwnProfileInput): Promise<User> {
+    const target = await db.get('users', id)
+    if (!target) throw new Error('ไม่พบบัญชีผู้ใช้')
+    const phone = input.phone.trim()
+    if (phone && !/^[0-9+\-\s]{6,20}$/.test(phone)) throw new Error('เบอร์โทรไม่ถูกต้อง')
+    const user = await db.update('users', id, cleanLicense({ phone, licenseNo: input.licenseNo ?? '', licenseExpiry: input.licenseExpiry ?? '' }))
     await auditService.record('user', 'update', { id, before: target, after: user })
     return user
   },

@@ -2,7 +2,7 @@
 <html lang="th">
   <head>
     <meta charset="UTF-8" />
-    <!-- base: './' (สำหรับแอป Android) + base href="/" เพื่อให้รีเฟรชหน้าลึก เช่น /trip/xxx บนเว็บยังโหลดไฟล์ได้ -->
+    <!-- base: './' (สำหรับแอป Android / iOS) + base href="/" เพื่อให้รีเฟรชหน้าลึก เช่น /trip/xxx บนเว็บยังโหลดไฟล์ได้ -->
     <base href="/" />
     <link rel="icon" href="/favicon.ico?v=3" sizes="48x48" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png?v=3" />
@@ -13,7 +13,7 @@
       // - แท็บเล็ต (ด้านสั้น ≥600px): ขยายทั้งหน้า 20% โดยบอกเบราว์เซอร์ว่าหน้ากว้างน้อยลง (ทุกอย่างใหญ่ขึ้นเท่ากัน)
       // - แนวนอน (html.tl): ย่อหน้าจอแนวตั้งทั้งหน้าให้พอดีความสูงจอ เห็นรายการเท่าแนวตั้ง (แบบ Shopee)
       //   เลย์เอาต์อิงขนาดแนวตั้ง (class bp-*) · --app-w/--app-h = ขนาดหน้าแนวตั้ง · --frame-scale = อัตราย่อ
-      // - WebView ที่ไม่รองรับความกว้าง viewport (แอป Android) → ใช้ CSS zoom แทน (.tablet-zoom)
+      // - WebView ที่ไม่รองรับความกว้าง viewport (แอป Android บนแท็บเล็ต) → ใช้ CSS zoom แทน (.tablet-zoom)
       ;(function () {
         try {
           if (!matchMedia('(hover: none) and (pointer: coarse)').matches) return;
@@ -72,7 +72,7 @@
     <title>FleetGo MCS — ระบบจองรถองค์กร</title>
     <!--
       หน้า Fallback เมื่อไม่มีอินเทอร์เน็ต (ใช้ CSS/JS ในไฟล์นี้ทั้งหมด เพื่อให้แสดงได้แม้โหลดอะไรไม่ได้)
-      แสดงเมื่อ: เครื่องออฟไลน์ หรือแอป Android (Capacitor) โหลดเว็บจาก server.url ไม่สำเร็จแล้วถอยมาเปิดไฟล์นี้ในเครื่อง (server.errorPath)
+      แสดงเมื่อ: เครื่องออฟไลน์ หรือแอป Android / iOS (Capacitor) โหลดเว็บจาก server.url ไม่สำเร็จแล้วถอยมาเปิดไฟล์นี้ในเครื่อง (server.errorPath)
     -->
     <style>
       #fg-offline { display: none; }
@@ -99,12 +99,13 @@
       ;(function () {
         var WEB_URL = '%VITE_WEB_URL%'
         var hasWebUrl = /^https:\/\//.test(WEB_URL)
-        // แอป Android เปิดไฟล์ในเครื่อง (https://localhost) แทนเว็บจริง = โหลดเว็บจากเซิร์ฟเวอร์ไม่สำเร็จ
+        // แอปเปิดไฟล์ในเครื่องแทนเว็บจริง = โหลดเว็บจากเซิร์ฟเวอร์ไม่สำเร็จ
+        // Android = https://localhost · iOS = capacitor://localhost
         var isLocalShell = false
         try {
-          isLocalShell = hasWebUrl && location.protocol === 'https:' && location.hostname === 'localhost' && !location.port && location.origin !== new URL(WEB_URL).origin
+          isLocalShell = hasWebUrl && (location.protocol === 'https:' || location.protocol === 'capacitor:') && location.hostname === 'localhost' && !location.port && location.origin !== new URL(WEB_URL).origin
         } catch (e) {}
-        // แสดงเฉพาะโหมดโหลดเว็บจากเซิร์ฟเวอร์ (มี VITE_WEB_URL) — โหมดทดสอบที่แพ็กไฟล์ใน .apk ใช้งานออฟไลน์ได้
+        // แสดงเฉพาะโหมดโหลดเว็บจากเซิร์ฟเวอร์ (มี VITE_WEB_URL) — โหมดทดสอบที่แพ็กไฟล์ในแอปใช้งานออฟไลน์ได้
         var offline = hasWebUrl && (!navigator.onLine || isLocalShell)
         window.__FLEETGO_OFFLINE__ = offline
         window.__fleetgoRetry = function () {

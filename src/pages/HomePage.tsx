@@ -10,6 +10,7 @@ import { cn } from '../lib/format'
 import { ALL_BRANCHES } from '../components/BranchSelect'
 import { useBookingBranch } from '../lib/bookingBranch'
 import { useQuery } from '../lib/useQuery'
+import { useFavoriteCars } from '../lib/favorites'
 import { Link } from '../router'
 import { bookingService, busyBlocksOf } from '../services/bookingService'
 import { branchService } from '../services/branchService'
@@ -26,6 +27,7 @@ import type { Booking, Car } from '../types'
  */
 export function HomePage() {
   const user = useCurrentUser()
+  const fav = useFavoriteCars(user.id)
   const { data, loading } = useQuery(async () => {
     const today = toDateKey()
     const [cars, settings, mine, users, branches] = await Promise.all([
@@ -58,7 +60,9 @@ export function HomePage() {
   const nextCar = next && cars.find((c) => c.id === next.carId)
   const branch = branchId === ALL_BRANCHES ? null : data.branches.find((b) => b.id === branchId) ?? null
   const branchCars = branch ? cars.filter((c) => c.branchId === branch.id) : cars
-  const availability = branch ? data.availability.filter((a) => a.car.branchId === branch.id) : data.availability
+  // รถที่ปักหมุด (ใช้บ่อย) ขึ้นก่อน แล้วเรียงตามชั่วโมงว่าง
+  const scoped = branch ? data.availability.filter((a) => a.car.branchId === branch.id) : data.availability
+  const availability = [...scoped.filter((a) => fav.isFav(a.car.id)), ...scoped.filter((a) => !fav.isFav(a.car.id))]
   const availableNow = branchCars.filter((c) => c.status === 'available' && !inUseIds.has(c.id)).length
   const maintenance = branchCars.filter((c) => c.status === 'maintenance').length
   const laterQueue = mine.filter((b) => b.status === 'upcoming' && b.id !== next?.id).slice(0, 3)
@@ -148,7 +152,7 @@ export function HomePage() {
 
       {/* คอลัมน์ขวา (iPad แนวนอน / คอมพิวเตอร์): รายการรถว่างแนวตั้ง */}
       <aside className="hidden min-w-0 lg:block">
-        <div className="sticky top-24">
+        <div className="sticky top-8">
           <SectionHead title="รถว่างวันนี้" action={{ to: '/fleet', label: 'ดูทั้งหมด' }} />
           <ul className="divide-y divide-line">
             {availability.map(({ car, hours }) => (

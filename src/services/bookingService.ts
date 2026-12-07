@@ -1,8 +1,9 @@
 import { config } from '../config'
 import { addMinutes, fmtRange, fmtTime, overlaps, parseDateKey } from '../lib/date'
-import type { AccidentInfo, Attachment, Booking, Destination, FuelLog, FuelPay, GeoPoint, RoadIssue, TripIssue } from '../types'
+import type { AccidentInfo, Attachment, Booking, Destination, ExpenseKind, ExpenseLog, FuelLog, FuelPay, GeoPoint, RoadIssue, TripIssue } from '../types'
 import { auditService } from './auditService'
 import { db, newId, type ListQuery } from './dataSource'
+import { requireBookingParty } from './guard'
 import { notificationService, notifySafely } from './notificationService'
 import { ACTIVE_STATUSES, isInUse, noShowSince, OVERDUE_DEFAULTS, planNoShows, runOverdueSweep, type OverdueAdapter } from './overdueRules'
 import { settingsService } from './settingsService'
@@ -68,6 +69,14 @@ export interface FuelInput {
   liters?: number
   mileage: number
   odometerPhoto: Attachment | null
+  slip: Attachment | null
+}
+
+export interface ExpenseInput {
+  kind: ExpenseKind
+  method: FuelPay
+  amount: number
+  note?: string
   slip: Attachment | null
 }
 
@@ -228,8 +237,17 @@ async function validate(input: BookingInput, excludeId?: string): Promise<void> 
   if (!input.purpose.trim()) throw new Error('กรุณาระบุวัตถุประสงค์การใช้รถ')
   if (end <= start) throw new Error('เวลาคืนรถต้องหลังเวลารับรถ')
   if (start.getTime() < Date.now() - 5 * 60_000) throw new Error('ไม่สามารถจองย้อนหลังได้')
+  // เวลาเปิดจอง (หน้าตั้งค่า) — หน้าจอให้เลือกเฉพาะช่วงนี้อยู่แล้ว ตรวจซ้ำกันเรียกฟังก์ชันตรง
+  const { dayStartHour, dayEndHour } = await settingsService.get()
+  const dayStart = new Date(start)
+  dayStart.setHours(0, 0, 0, 0)
+  const startMin = (start.getTime() - dayStart.getTime()) / 60_000
+  const endMin = (end.getTime() - dayStart.getTime()) / 60_000
+  if (startMin < dayStartHour * 60 || endMin > dayEndHour * 60) {
+    throw new Error(`จองได้ระหว่าง ${String(dayStartHour).padStart(2, '0')}:00–${String(dayEndHour).padStart(2, '0')}:00 ภายในวันเดียวกัน`)
+  }
   const car = await db.get('cars', input.carId)
-  if (!car) throw new Error('ไม่พบรถคันนี้')
+  if (!car || car.removedAt) throw new Error('ไม่พบรถคันนี้')
   if (car.status !== 'available') throw new Error('รถคันนี้ปิดซ่อมบำรุงอยู่ ไม่เปิดให้จอง')
   if (input.passengers > car.seats) throw new Error(`รถคันนี้รองรับได้ ${car.seats} ที่นั่ง`)
   const conflict = await findConflict(input.carId, start, end, excludeId)
@@ -307,6 +325,7 @@ export const bookingService = {
     const existing = await db.get('bookings', id)
     if (!existing) throw new Error('ไม่พบการจอง')
     if (existing.status !== 'upcoming') throw new Error('แก้ไขได้เฉพาะการจองที่ยังไม่เริ่มใช้รถ')
+    await requireBookingParty(existing, 'แก้ไขการจอง')
     await validate(input, id)
     const updated = await db.update('bookings', id, { ...input, purpose: input.purpose.trim() })
     await auditService.record('booking', 'update', { id, before: existing, after: updated })
@@ -318,6 +337,7 @@ export const bookingService = {
   async cancel(id: string, cancelledById?: string, reason?: string): Promise<Booking> {
     const existing = await db.get('bookings', id)
     if (existing?.status !== 'upcoming') throw new Error('ยกเลิกได้เฉพาะการจองที่ยังไม่เริ่มใช้รถ')
+    await requireBookingParty(existing, 'ยกเลิกการจอง')
     const cancelled = await db.update('bookings', id, { status: 'cancelled', cancelReason: reason?.trim() || null, cancelledById: cancelledById ?? null, cancelledAt: new Date().toISOString() })
     await auditService.record('booking', 'cancel', { id, before: existing, after: cancelled, note: cancelled.cancelReason })
     await notifySafely(() => notificationService.bookingCancelled(cancelled, cancelledById))
@@ -409,6 +429,35 @@ export const bookingService = {
     return db.update('bookings', id, { fuelLogs: (b.fuelLogs ?? []).filter((f) => f.id !== fuelId) })
   },
 
+  /** บันทึกค่าทางด่วน/ที่จอดรถ/อื่น ๆ ระหว่างใช้รถ (หลายครั้งได้) — สำรองจ่ายต้องมีรูปใบเสร็จ */
+  async addExpense(id: string, input: ExpenseInput): Promise<Booking> {
+    const b = await db.get('bookings', id)
+    if (!b || !isInUse(b)) throw new Error('บันทึกได้เฉพาะรายการที่กำลังใช้รถ')
+    if (!['toll', 'parking', 'other'].includes(input.kind)) throw new Error('กรุณาเลือกประเภทค่าใช้จ่าย')
+    if (input.method !== 'company_card' && input.method !== 'reimburse') throw new Error('กรุณาเลือกวิธีจ่าย')
+    if (!Number.isFinite(input.amount) || input.amount <= 0) throw new Error('กรุณาระบุยอดเงิน')
+    if (input.amount > 50_000) throw new Error('ยอดเงินสูงผิดปกติ กรุณาตรวจสอบอีกครั้ง')
+    if (input.kind === 'other' && !input.note?.trim()) throw new Error('กรุณาระบุรายละเอียดค่าใช้จ่าย')
+    if (input.method === 'reimburse' && !input.slip) throw new Error('สำรองจ่ายต้องแนบรูปใบเสร็จ')
+    const entry: ExpenseLog = {
+      id: newId('exp'),
+      at: new Date().toISOString(),
+      kind: input.kind,
+      method: input.method,
+      amount: Math.round(input.amount * 100) / 100,
+      ...(input.note?.trim() ? { note: input.note.trim().slice(0, 120) } : {}),
+      slip: input.slip,
+    }
+    return db.update('bookings', id, { expenses: [...(b.expenses ?? []), entry] })
+  },
+
+  /** ลบค่าใช้จ่ายที่บันทึกผิด (ก่อนคืนรถเท่านั้น) */
+  async removeExpense(id: string, expenseId: string): Promise<Booking> {
+    const b = await db.get('bookings', id)
+    if (!b || !isInUse(b)) throw new Error('แก้ไขได้เฉพาะก่อนคืนรถ')
+    return db.update('bookings', id, { expenses: (b.expenses ?? []).filter((e) => e.id !== expenseId) })
+  },
+
   /** ขั้นที่ 2: ขอขยายเวลาคืนรถ (อนุมัติอัตโนมัติถ้าไม่ชนคิวถัดไป) */
   async requestExtension(id: string, minutes: number): Promise<{ booking: Booking; approved: boolean }> {
     const b = await db.get('bookings', id)
@@ -485,8 +534,9 @@ export async function changeBookingCar(id: string, carId: string, changedById?: 
   const b = await db.get('bookings', id)
   if (!b || b.status !== 'upcoming') throw new Error('เปลี่ยนรถได้เฉพาะการจองที่ยังไม่เริ่มใช้รถ')
   if (b.carId === carId) throw new Error('เป็นรถคันเดิมอยู่แล้ว')
+  await requireBookingParty(b, 'เปลี่ยนรถ')
   const car = await db.get('cars', carId)
-  if (!car) throw new Error('ไม่พบรถคันนี้')
+  if (!car || car.removedAt) throw new Error('ไม่พบรถคันนี้')
   if (car.status !== 'available') throw new Error('รถคันนี้ปิดซ่อมบำรุงอยู่')
   if (b.passengers > car.seats) throw new Error(`รถคันนี้รองรับได้ ${car.seats} ที่นั่ง`)
   const conflict = await findConflict(carId, new Date(b.start), new Date(b.end), b.id)

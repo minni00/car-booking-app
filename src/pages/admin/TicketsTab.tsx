@@ -24,7 +24,7 @@ export function TicketsTab() {
   const [exportFilename, setExportFilename] = useState('')
   const { data, loading } = useQuery(async () => {
     // โหลดเฉพาะรายการที่ใบสั่งจับคู่ไว้ — ไม่โหลดประวัติการจองทั้งหมด
-    const [tickets, cars, users] = await Promise.all([ticketService.list(), carService.list(), userService.list()])
+    const [tickets, cars, users] = await Promise.all([ticketService.list(), carService.listAll(), userService.list()])
     const ids = [...new Set(tickets.map((t) => t.matchedBookingId).filter((id): id is string => !!id))]
     const bookings = ids.length ? await bookingService.list({ id: ids }) : []
     return { tickets, cars, users, bookings }
@@ -167,7 +167,7 @@ export function TicketsTab() {
         rows={exportRows}
         onConfirm={confirmExport}
       />
-      {editing && <TicketFormModal key={editing === 'new' ? 'new' : editing.id} ticket={editing === 'new' ? null : editing} cars={cars} users={users} bookings={bookings} onClose={() => setEditing(null)} />}
+      {editing && <TicketFormModal key={editing === 'new' ? 'new' : editing.id} ticket={editing === 'new' ? null : editing} cars={cars.filter((c) => !c.removedAt || c.id === (editing === 'new' ? null : editing.carId))} users={users} bookings={bookings} onClose={() => setEditing(null)} />}
     </div>
   )
 }

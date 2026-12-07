@@ -15,7 +15,7 @@ const apkHeaders: Connect.NextHandleFunction = (req, res, next) => {
 
 // https://vite.dev/config/
 export default defineConfig({
-  // ใช้ path แบบ relative เพื่อให้ไฟล์/รูปโหลดได้เมื่อแพ็กเป็นแอป Android (Capacitor)
+  // ใช้ path แบบ relative เพื่อให้ไฟล์/รูปโหลดได้เมื่อแพ็กเป็นแอป Android / iOS (Capacitor)
   base: './',
   plugins: [
     react(),
@@ -26,7 +26,7 @@ export default defineConfig({
       configurePreviewServer: (server) => void server.middlewares.use(apkHeaders),
     },
     // PWA: เพิ่มลงหน้าจอหลักได้ + เก็บไฟล์แอปไว้ในเครื่องให้เปิดเร็ว
-    // ลงทะเบียน service worker เองใน src/components/UpdatePrompt.tsx (ข้ามเมื่อเปิดในแอป Android/Capacitor)
+    // ลงทะเบียน service worker เองใน src/components/UpdatePrompt.tsx (ข้ามเมื่อเปิดในแอป Android / iOS)
     VitePWA({
       registerType: 'prompt',
       injectRegister: false,

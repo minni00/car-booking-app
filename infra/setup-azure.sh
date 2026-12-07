@@ -50,6 +50,7 @@ container notifications /recipient notifications.json 7776000   # ลบอั�
 container tickets /id tickets.json
 container devices /userId devices.json
 container maintenance /id maintenance.json
+container auditLogs /id auditLogs.json   # ประวัติการแก้ไข: เก็บถาวร (เพิ่ม/อ่านอย่างเดียว) เก็บเฉพาะฟิลด์ที่เปลี่ยน
 container users /id        # ตารางเล็ก ขนาดคงที่ → ดัชนีค่าเริ่มต้นได้
 container cars /id
 container branches /id

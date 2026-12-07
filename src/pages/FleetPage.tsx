@@ -1,4 +1,6 @@
-import { ArrowRight, MapPin, Search } from 'lucide-react'
+import { ArrowRight, MapPin, Search, Star } from 'lucide-react'
+import { useCurrentUser } from '../context/AuthContext'
+import { favFirst, useFavoriteCars } from '../lib/favorites'
 import { useState } from 'react'
 import { ALL_BRANCHES, BranchSelect } from '../components/BranchSelect'
 import { CarImage } from '../components/CarImage'
@@ -21,6 +23,8 @@ type Filter = 'all' | 'available' | 'maintenance'
 export function FleetPage() {
   const [filter, setFilter] = useState<Filter>('all')
   const [q, setQ] = useState('')
+  const user = useCurrentUser()
+  const fav = useFavoriteCars(user.id)
   const { data, loading } = useQuery(async () => {
     const [cars, bookings, branches, settings] = await Promise.all([carService.list(), bookingService.listActive(), branchService.list(), settingsService.get()])
     const now = Date.now()
@@ -45,9 +49,11 @@ export function FleetPage() {
     maintenance: branchCars.filter((c) => c.status === 'maintenance').length,
   }
   const term = q.trim().toLowerCase()
-  const cars = branchCars
-    .filter((c) => filter === 'all' || c.status === filter)
-    .filter((c) => !term || `${c.plate} ${c.brand} ${c.model}`.toLowerCase().includes(term))
+  // รถที่ปักหมุด (ใช้บ่อย) อยู่บนสุด
+  const cars = favFirst(
+    branchCars.filter((c) => filter === 'all' || c.status === filter).filter((c) => !term || `${c.plate} ${c.brand} ${c.model}`.toLowerCase().includes(term)),
+    fav.ids,
+  )
 
   return (
     <div>
@@ -74,7 +80,7 @@ export function FleetPage() {
 
       {/* คอมพิวเตอร์: ตัวกรองด้านซ้าย (ติดตามเมื่อเลื่อน) + รายการรถด้านขวา */}
       <div className="lg:grid lg:grid-cols-[264px_minmax(0,1fr)] lg:items-start lg:gap-10 xl:gap-12">
-      <aside className="sticky top-24 hidden space-y-6 lg:block" aria-label="ตัวกรองรถ">
+      <aside className="sticky top-8 hidden space-y-6 lg:block" aria-label="ตัวกรองรถ">
         <div>
           <p className="mb-2 text-[12px] font-medium tracking-wide text-muted">สาขา</p>
           <BranchSelect branches={data.branches} value={branchId} onChange={setBranchId} className="w-full" />
@@ -144,7 +150,7 @@ export function FleetPage() {
                 {/* รายละเอียด: 3 บรรทัดกระชับ */}
                 <div className="min-w-0 flex-1 sm:mt-2 sm:px-0.5">
                   <div className="flex items-start justify-between gap-2 sm:items-center sm:gap-3">
-                    <p className="line-clamp-1 text-[15px] leading-snug font-semibold sm:text-[16px]">{carName(car)}</p>
+                    <p className="line-clamp-2 text-[15px] leading-snug font-semibold break-words sm:line-clamp-1 sm:text-[16px]">{carName(car)}</p>
                     <CarStatusBadge car={car} inUse={!!cur} overdue={cur?.status === 'overdue'} />
                   </div>
                   <p className="num mt-0.5 text-[12.5px] text-muted sm:text-[13px]">
@@ -152,9 +158,9 @@ export function FleetPage() {
                     {car.mileage.toLocaleString('th-TH')} กม. · {car.fuel} · {car.seats} ที่<span className="max-sm:hidden">นั่ง</span>
                   </p>
                   <div className="mt-1 flex items-center justify-between gap-3 text-[13px]">
-                    <span className="flex min-w-0 items-center gap-1 text-muted">
-                      <MapPin className="size-3.5 shrink-0" strokeWidth={1.75} />
-                      <span className="truncate">{bookable && cur?.status === 'overdue' ? <span className="font-medium text-red-600">เกินกำหนดคืน {fmtOverdue(overdueMs(cur))}</span> : bookable && cur ? `ใช้งานถึง ${fmtTime(cur.end)} น.` : allBranches && branchName(car.branchId) ? `${branchName(car.branchId)} · ${car.parkingSpot}` : car.parkingSpot}</span>
+                    <span className="flex min-w-0 items-start gap-1 text-muted">
+                      <MapPin className="mt-[3px] size-3.5 shrink-0" strokeWidth={1.75} />
+                      <span className="line-clamp-2 leading-snug break-words">{bookable && cur?.status === 'overdue' ? <span className="font-medium text-red-600">เกินกำหนดคืน {fmtOverdue(overdueMs(cur))}</span> : bookable && cur ? <>ใช้งานถึง <span className="whitespace-nowrap">{fmtTime(cur.end)} น.</span></> : allBranches && branchName(car.branchId) ? `${branchName(car.branchId)} · ${car.parkingSpot}` : car.parkingSpot}</span>
                     </span>
                     {bookable ? (
                       <span className="flex shrink-0 items-center gap-1 font-semibold text-brand">
@@ -168,13 +174,27 @@ export function FleetPage() {
                 </div>
               </>
             )
-            return bookable ? (
-              <Link key={car.id} to={`/book/${car.id}`} className="group flex gap-3 py-3.5 first:pt-0 sm:block sm:py-0">
-                {body}
-              </Link>
-            ) : (
-              <div key={car.id} className="flex gap-3 py-3.5 opacity-60 first:pt-0 sm:block sm:py-0">
-                {body}
+            const pinned = fav.isFav(car.id)
+            return (
+              <div key={car.id} className="group/card relative py-3.5 first:pt-0 sm:py-0">
+                {bookable ? (
+                  <Link to={`/book/${car.id}`} className="group flex gap-3 sm:block">
+                    {body}
+                  </Link>
+                ) : (
+                  <div className="flex gap-3 opacity-60 sm:block">{body}</div>
+                )}
+                {/* ปักหมุดรถที่ใช้บ่อย → ขึ้นบนสุด (ปุ่มแยกจากลิงก์จอง) */}
+                <button
+                  type="button"
+                  onClick={() => fav.toggle(car.id)}
+                  aria-pressed={pinned}
+                  aria-label={pinned ? `เลิกปักหมุด ${car.plate}` : `ปักหมุด ${car.plate} เป็นรถที่ใช้บ่อย`}
+                  title={pinned ? 'เลิกปักหมุด' : 'ปักหมุดรถที่ใช้บ่อย'}
+                  className="absolute top-[1.125rem] left-[5.25rem] grid size-8 place-items-center rounded-full bg-white/95 shadow-[0_1px_4px_rgba(0,0,0,0.18)] transition-transform active:scale-90 group-first/card:top-1 sm:top-2.5 sm:right-2.5 sm:left-auto sm:group-first/card:top-2.5"
+                >
+                  <Star className={cn('size-[17px]', pinned ? 'fill-sun text-amber-500' : 'text-ink/45')} strokeWidth={2} />
+                </button>
               </div>
             )
           })}
@@ -228,12 +248,12 @@ function CarHealth({ car, intervalKm }: { car: Car; intervalKm: number }) {
     )}
     <dl className="mt-2.5 hidden grid-cols-3 divide-x divide-line rounded-xl border border-line bg-paper/60 sm:grid">
       {items.map(([label, st]) => (
-        <div key={label} className="min-w-0 px-2.5 py-2">
+        <div key={label} className="min-w-0 px-2 py-2 2xl:px-2.5">
           <dt className="flex items-center gap-1.5 text-[11px] text-muted">
             <span className={cn('size-1.5 shrink-0 rounded-full', LEVEL_DOT[st.level])} />
             {label}
           </dt>
-          <dd className={cn('num mt-0.5 truncate text-[12px] font-medium', LEVEL_TEXT[st.level])} title={st.text}>
+          <dd className={cn('num mt-0.5 text-[11.5px] leading-snug font-medium 2xl:text-[12px]', LEVEL_TEXT[st.level])} title={st.text}>
             {st.text}
           </dd>
         </div>

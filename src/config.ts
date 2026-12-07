@@ -2,6 +2,11 @@ const env = import.meta.env
 
 const isPlaceholder = (v?: string) => !v || /^0{8}-/.test(v)
 
+/** โหมดข้อมูลทดลอง (เก็บในเครื่อง) — เวอร์ชันจริงใช้ VITE_DATA_SOURCE=api */
+const isMock = env.VITE_DATA_SOURCE !== 'api'
+/** 'true' / 'false' บังคับค่า · ไม่ตั้ง = ตามโหมดข้อมูล (ทดลอง = เปิด, จริง = ปิด) */
+const flag = (v: string | undefined, fallback: boolean) => (v === 'true' ? true : v === 'false' ? false : fallback)
+
 export const config = {
   /** จุดสลับแหล่งข้อมูลจุดเดียว: 'mock' (localStorage) หรือ 'api' (REST) */
   dataSource: env.VITE_DATA_SOURCE === 'api' ? 'api' : 'mock',
@@ -17,6 +22,8 @@ export const config = {
     tenantId: env.VITE_ENTRA_TENANT_ID ?? '',
     enabled: !isPlaceholder(env.VITE_ENTRA_CLIENT_ID) && !isPlaceholder(env.VITE_ENTRA_TENANT_ID),
   },
-  /** โหมดทดสอบ: ไม่บังคับแนบรูปก่อน/หลังใช้รถ */
-  testMode: true,
+  /** ปุ่มบัญชีทดลองในหน้าเข้าสู่ระบบ — เปิดเฉพาะโหมดข้อมูลทดลอง · บังคับด้วย VITE_DEMO_LOGIN */
+  demoLogin: flag(env.VITE_DEMO_LOGIN, isMock),
+  /** โหมดทดสอบ: เริ่มใช้รถก่อนเวลาจองได้ไม่จำกัด (ปกติไม่เกิน 60 นาที) — เปิดเฉพาะโหมดข้อมูลทดลอง · บังคับด้วย VITE_TEST_MODE */
+  testMode: flag(env.VITE_TEST_MODE, isMock),
 } as const

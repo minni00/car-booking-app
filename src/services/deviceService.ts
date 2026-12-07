@@ -1,5 +1,4 @@
 import type { Device } from '../types'
-import { auditService } from './auditService'
 import { db, newId } from './dataSource'
 
 const DEVICE_KEY = 'fleetgo.deviceId'
@@ -51,8 +50,6 @@ export const deviceService = {
 
   /** สั่งออกจากระบบระยะไกล: ลบ session ของอุปกรณ์นั้น */
   async revoke(deviceId: string): Promise<void> {
-    const before = await db.get('devices', deviceId)
     await db.remove('devices', deviceId)
-    if (before) await auditService.record('device', 'revoke', { id: deviceId, before })
   },
 }

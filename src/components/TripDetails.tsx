@@ -1,8 +1,10 @@
-import { AlertTriangle, ExternalLink, ImageIcon, MapPin, StickyNote } from 'lucide-react'
+import { AlertTriangle, ExternalLink, ImageIcon, MapPin, Receipt, StickyNote } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { fmtDateTime } from '../lib/date'
 import { cn, fmtBaht } from '../lib/format'
 import { fuelLogs } from '../lib/fuel'
+import { EXPENSE_KIND_LABEL, expensesOf } from '../lib/expense'
+import { ExpenseList } from './ExpensePanel'
 import type { Attachment, Booking, GeoPoint, RoadIssue, TripIssue } from '../types'
 import { hasCoords } from '../types'
 import { AttachmentThumb, AttachmentViewer } from './Attachments'
@@ -117,6 +119,7 @@ export function TripDetails({ booking: b, className }: { booking: Booking; class
       ...(f.slip ? [[f.slip, `ใบเสร็จน้ำมัน ${fmtBaht(f.amount)}`] as [Attachment, string]] : []),
       ...(f.odometerPhoto ? [[f.odometerPhoto, `ไมล์ตอนเติม${f.mileage != null ? ` ${f.mileage.toLocaleString('th-TH')}` : ''}`] as [Attachment, string]] : []),
     ]),
+    ...expensesOf(b).flatMap((e) => (e.slip ? [[e.slip, `ใบเสร็จ${EXPENSE_KIND_LABEL[e.kind]} ${fmtBaht(e.amount)}`] as [Attachment, string]] : [])),
   ]
 
   return (
@@ -127,6 +130,11 @@ export function TripDetails({ booking: b, className }: { booking: Booking; class
             {b.startNote && <div><dt className="text-[12px] text-muted">ตอนเริ่มใช้รถ</dt><dd className="mt-0.5 break-words whitespace-pre-line">{b.startNote}</dd></div>}
             {b.endNote && <div><dt className="text-[12px] text-muted">ตอนคืนรถ{(b.overdueMinutes ?? 0) > 0 && ' · เหตุผลที่คืนเกินเวลา'}</dt><dd className="mt-0.5 break-words whitespace-pre-line">{b.endNote}</dd></div>}
           </dl>
+        </Section>
+      )}
+      {expensesOf(b).length > 0 && (
+        <Section icon={Receipt} title="ค่าทางด่วน / ที่จอดรถ">
+          <ExpenseList logs={expensesOf(b)} />
         </Section>
       )}
       {/* ตำแหน่ง — มีเฉพาะรายการเก่าที่เคยบันทึกไว้ */}

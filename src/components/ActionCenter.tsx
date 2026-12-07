@@ -1,4 +1,5 @@
-import { AlarmClock, ChevronDown, ChevronRight, Clock3, Gauge, Hourglass, Receipt, ShieldAlert, Wrench, type LucideIcon } from 'lucide-react'
+import { AlarmClock, ChevronDown, ChevronRight, Clock3, Gauge, Hourglass, IdCard, Receipt, ShieldAlert, Wrench, type LucideIcon } from 'lucide-react'
+import { licenseState, licenseText } from '../lib/license'
 import { useEffect, useState } from 'react'
 import { useAuth } from '../context/AuthContext'
 import { daysUntil, fmtDateShort, fmtTime, toDateKey } from '../lib/date'
@@ -48,7 +49,7 @@ export function ActionCenter({ branchId }: { branchId?: string | null }) {
     // เฉพาะที่ต้องเตือน: การจองที่ยังไม่จบของฉัน + ใบสั่งรอชำระของฉัน (+ ใบสั่งรอแจ้งสำหรับแอดมิน) — ไม่โหลดประวัติ/ใบสั่งทั้งบริษัททุกครั้งที่เปิดหน้าแรก
     const [mine, cars, myTickets0, pendingTickets] = await Promise.all([
       bookingService.listForUser(user.id, { activeOnly: true }),
-      carService.list(),
+      carService.listAll(),
       ticketService.list({ matchedDriverId: user.id, status: 'notified' }),
       isAdmin ? ticketService.list({ status: 'pending' }) : Promise.resolve([]),
     ])
@@ -76,6 +77,12 @@ export function ActionCenter({ branchId }: { branchId?: string | null }) {
       }
     }
 
+    // ใบขับขี่ของฉัน: หมดอายุ / ใกล้หมด (30 วัน)
+    const lic = licenseState(user)
+    if (lic.kind === 'expired' || lic.kind === 'soon') {
+      items.push({ id: 'lic-mine', tone: lic.kind === 'expired' ? 'critical' : 'warning', icon: IdCard, title: lic.kind === 'expired' ? 'ใบขับขี่ของคุณหมดอายุแล้ว' : 'ใบขับขี่ใกล้หมดอายุ', detail: `${licenseText(lic)} · ต่ออายุแล้วอัปเดตวันที่ในโปรไฟล์`, to: '/profile' })
+    }
+
     const myTickets = tickets.filter((t) => t.matchedDriverId === user.id && t.status === 'notified')
     if (myTickets.length) {
       const sum = myTickets.reduce((s, t) => s + t.amount, 0)
@@ -85,7 +92,7 @@ export function ActionCenter({ branchId }: { branchId?: string | null }) {
     // พ.ร.บ. / ประกัน / เช็กระยะ — ทุกคนเห็น (กรองตามสาขาที่เลือกบนหน้าแรก) · แอดมินกดไปบันทึก, พนักงานกดดูรถคันนั้น
     const inBranch = (car?: Car) => !branchId || car?.branchId === branchId
     const settings = await settingsService.get()
-    for (const a of maintenanceService.alerts(cars.filter((c) => inBranch(c)), settings)) {
+    for (const a of maintenanceService.alerts(cars.filter((c) => !c.removedAt && inBranch(c)), settings)) {
       const car = carOf.get(a.carId)
       if (!car) continue
       const expiry = a.kind === 'act' ? car.actExpiry : a.kind === 'insurance' ? car.insurance.expiry : ''
@@ -115,7 +122,7 @@ export function ActionCenter({ branchId }: { branchId?: string | null }) {
 
     // เรื่องด่วนก่อน (ลำดับเดิมในกลุ่มเดียวกัน)
     return items.filter((x) => x.tone === 'critical').concat(items.filter((x) => x.tone === 'warning'))
-  }, [user?.id, isAdmin, branchId])
+  }, [user?.id, user?.licenseExpiry, isAdmin, branchId])
 
   // นาทีที่เกินกำหนดเดินตามเวลาจริง
   useEffect(() => {

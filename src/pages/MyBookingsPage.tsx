@@ -1,4 +1,4 @@
-import { ArrowRight, CalendarClock, ChevronRight, FileImage, History, Receipt, type LucideIcon } from 'lucide-react'
+import { ArrowRight, CalendarClock, ChevronRight, FileImage, History, Receipt, RotateCcw, type LucideIcon } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { BOOKING_STATUS_LABEL } from '../components/StatusBadge'
 import { AttachmentViewer } from '../components/Attachments'
@@ -44,7 +44,7 @@ export function MyBookingsPage() {
   // สถานะใกล้คืน / เกินกำหนด อัปเดตตามเวลาปัจจุบัน
   const now = useNow(30_000)
   const { data, loading } = useQuery(async () => {
-    const [bookings, cars, users, tickets, settings] = await Promise.all([bookingService.listForUser(user.id), carService.list(), userService.list(), ticketService.listForDriver(user.id), settingsService.get()])
+    const [bookings, cars, users, tickets, settings] = await Promise.all([bookingService.listForUser(user.id), carService.listAll(), userService.list(), ticketService.listForDriver(user.id), settingsService.get()])
     return { bookings, cars, users, tickets, settings }
   }, [user.id])
 
@@ -89,7 +89,7 @@ export function MyBookingsPage() {
       <PageHeader
         title="การจองของฉัน"
         action={
-          <div className="hidden md:block lg:hidden">
+          <div className="hidden md:block">
             <LinkButton to="/fleet" variant="secondary">
               จองรถใหม่ <ArrowRight className="size-4" strokeWidth={1.75} />
             </LinkButton>
@@ -262,7 +262,8 @@ function BookingRow({ booking: b, info, car, users, userId, onCancel }: { bookin
   const proxy = b.driverId !== b.bookedById ? (b.bookedById === userId ? `จองแทน ${driver?.name ?? '-'}` : `${booker?.name ?? '-'} จองให้คุณ`) : null
 
   return (
-    <li className="grid grid-cols-[5rem_1fr] gap-x-3 py-4 md:grid-cols-[7rem_1fr] md:gap-x-6">
+    // คอม: 3 คอลัมน์ เวลา | ข้อมูล | ปุ่ม (ชิดขวา) ใช้ความกว้างจอเต็มที่
+    <li className="grid grid-cols-[5rem_1fr] gap-x-3 py-4 md:grid-cols-[7rem_1fr] md:gap-x-6 lg:grid-cols-[7rem_minmax(0,1fr)_auto] lg:py-5">
       {/* ซ้าย: เวลาเริ่ม–สิ้นสุด */}
       <div className={cn('pt-0.5', muted && 'opacity-50')}>
         <p className="num text-[20px] leading-tight font-semibold md:text-2xl">{fmtTime(b.start)}</p>
@@ -282,7 +283,7 @@ function BookingRow({ booking: b, info, car, users, userId, onCancel }: { bookin
             to={`/trip/${b.id}`}
             data-detail
             aria-label="ดูรายละเอียด"
-            className="-mt-1.5 -mr-2 inline-flex h-9 shrink-0 items-center gap-0.5 rounded-lg px-2 text-[13px] font-medium text-brand transition-colors hover:bg-brand-soft"
+            className="-mt-1.5 -mr-2 inline-flex h-9 shrink-0 items-center gap-0.5 rounded-lg px-2 text-[13px] font-medium text-brand transition-colors hover:bg-brand-soft lg:hidden"
           >
             <span className="hidden md:inline">รายละเอียด</span>
             <ChevronRight className="size-5 md:size-4" strokeWidth={1.75} />
@@ -301,7 +302,7 @@ function BookingRow({ booking: b, info, car, users, userId, onCancel }: { bookin
         </div>
 
         {(b.status === 'upcoming' || isInUse(b)) && (
-          <div className="mt-3 flex flex-wrap gap-2">
+          <div className="mt-3 flex flex-wrap gap-2 lg:hidden">
             {b.status === 'upcoming' && (
               <>
                 <LinkButton to={`/trip/${b.id}`} size="sm">เริ่มใช้รถ</LinkButton>
@@ -314,6 +315,21 @@ function BookingRow({ booking: b, info, car, users, userId, onCancel }: { bookin
           </div>
         )}
         <CarWaitNotice booking={b} className="mt-3" />
+      </div>
+
+      {/* คอม: ปุ่มอยู่ขวาแถวเดียวกับข้อมูล */}
+      <div className="hidden lg:col-start-3 lg:row-start-1 lg:flex lg:items-start lg:justify-end lg:gap-2">
+        {b.status === 'upcoming' && (
+          <>
+            {onCancel && <Button variant="ghost" onClick={onCancel} className="text-red-600 hover:bg-red-50">ยกเลิก</Button>}
+            <LinkButton to={`/book/${b.carId}?edit=${b.id}`} variant="secondary">แก้ไข</LinkButton>
+            <LinkButton to={`/trip/${b.id}`}>เริ่มใช้รถ</LinkButton>
+          </>
+        )}
+        {isInUse(b) && <LinkButton to={`/trip/${b.id}`}>ไปหน้าระหว่างขับขี่</LinkButton>}
+        {b.status !== 'upcoming' && !isInUse(b) && (
+          <LinkButton to={`/trip/${b.id}`} variant="secondary">รายละเอียด</LinkButton>
+        )}
       </div>
     </li>
   )
@@ -328,8 +344,8 @@ function HistoryRow({ booking: b, info, car, users, userId }: { booking: Booking
   const proxy = b.driverId !== b.bookedById ? (b.bookedById === userId ? `จองแทน ${driver?.name ?? '-'}` : `${booker?.name ?? '-'} จองให้คุณ`) : null
 
   return (
-    <li>
-      <Link to={`/trip/${b.id}?from=history`} className="grid grid-cols-[5rem_1fr_auto] items-start gap-x-3 py-3.5 transition-colors hover:bg-paper/60 md:grid-cols-[7rem_1fr_auto] md:gap-x-6">
+    <li className="flex items-center gap-1">
+      <Link to={`/trip/${b.id}?from=history`} className="grid min-w-0 flex-1 grid-cols-[5rem_1fr_auto] items-start gap-x-3 py-3.5 transition-colors hover:bg-paper/60 md:grid-cols-[7rem_1fr_auto] md:gap-x-6">
         <div className={cn(muted && 'opacity-60')}>
           <p className="num text-[15px] leading-[1.5] font-semibold">{fmtTime(b.start)}</p>
           <p className="num text-[12px] leading-[1.5] text-muted">ถึง {fmtTime(b.end)}</p>
@@ -356,8 +372,15 @@ function HistoryRow({ booking: b, info, car, users, userId }: { booking: Booking
             )}
           </div>
         </div>
-        <ChevronRight className="mt-0.5 size-4 text-muted" strokeWidth={1.75} aria-hidden />
+        <ChevronRight className="mt-0.5 size-4 text-muted max-sm:hidden" strokeWidth={1.75} aria-hidden />
       </Link>
+      {/* จองแบบเดิมอีกครั้ง: เติมวัตถุประสงค์/ผู้ขับ/ปลายทางให้ เลือกเวลาใหม่ */}
+      {car.status === 'available' && (
+        <Link to={`/book/${b.carId}?again=${b.id}`} aria-label={`จองอีกครั้ง ${car.plate} · ${b.purpose}`} className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium text-brand transition-colors hover:bg-brand-soft max-sm:w-10 max-sm:justify-center max-sm:px-0">
+          <RotateCcw className="size-4" strokeWidth={1.9} />
+          <span className="max-sm:sr-only">จองอีกครั้ง</span>
+        </Link>
+      )}
     </li>
   )
 }

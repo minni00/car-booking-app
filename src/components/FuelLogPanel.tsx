@@ -1,4 +1,4 @@
-import { Fuel, Plus, PlugZap, Trash2 } from 'lucide-react'
+import { Fuel, Plus, PlugZap, Receipt, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { fmtTime } from '../lib/date'
 import { cn, fmtKm } from '../lib/format'
@@ -239,7 +239,7 @@ function AddFuelModal({ open, onClose, booking, car }: { open: boolean; onClose:
 
         <div className="grid grid-cols-2 gap-3">
           <PhotoInput value={odometerPhoto} onChange={setOdometerPhoto} label="รูปเลขไมล์" placeholder="ถ่ายหน้าปัด" />
-          <PhotoInput value={slip} onChange={setSlip} label="รูปใบเสร็จ" placeholder="ถ่ายใบเสร็จ" />
+          <PhotoInput value={slip} onChange={setSlip} purpose="document" label="รูปใบเสร็จ" icon={Receipt} placeholder="ถ่ายใบเสร็จ" />
         </div>
         {method === 'reimburse' && <p className="-mt-2 text-[12px] leading-snug text-amber-800">สำรองจ่าย: เก็บใบเสร็จตัวจริงไว้ยื่นเบิกกับฝ่ายบัญชี</p>}
         {error && <ErrorText>{error}</ErrorText>}

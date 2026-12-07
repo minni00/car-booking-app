@@ -277,6 +277,41 @@ export function setTokenProvider(fn: () => Promise<string | null>): void {
  */
 const CACHE_TTL_MS: Partial<Record<CollectionName, number>> = { cars: 60_000, users: 60_000, branches: 300_000, settings: 300_000 }
 
+/** ข้อผิดพลาดจาก API — message เป็นภาษาคนพร้อมแสดงผู้ใช้ · status 0 = เชื่อมต่อไม่ได้ */
+export class ApiError extends Error {
+  readonly status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+  }
+}
+
+/** ข้อความจากเซิร์ฟเวอร์ที่ใช้แสดงผู้ใช้ได้ ({ message } หรือข้อความสั้น ๆ ที่ไม่ใช่ HTML) */
+function serverMessage(body: string): string | null {
+  try {
+    const j = JSON.parse(body) as { message?: unknown; error?: unknown }
+    const m = j.message ?? j.error
+    if (typeof m === 'string' && m.trim()) return m.trim()
+  } catch {
+    // ไม่ใช่ JSON
+  }
+  const t = body.trim()
+  return t && t.length <= 200 && !t.startsWith('<') && !t.startsWith('{') ? t : null
+}
+
+function apiErrorOf(status: number, body: string): ApiError {
+  const msg = serverMessage(body)
+  if (status === 401) return new ApiError(status, 'เซสชันหมดอายุ กรุณาออกจากระบบแล้วเข้าสู่ระบบใหม่')
+  if (status === 403) return new ApiError(status, msg ?? 'คุณไม่มีสิทธิ์ทำรายการนี้')
+  if (status === 404) return new ApiError(status, 'ไม่พบข้อมูลนี้ อาจถูกลบไปแล้ว')
+  if (status === 409 || status === 412) return new ApiError(status, msg ?? 'ข้อมูลนี้เพิ่งถูกแก้ไขโดยผู้อื่น กรุณาโหลดใหม่แล้วลองอีกครั้ง')
+  if (status === 413) return new ApiError(status, 'ไฟล์ใหญ่เกินไป กรุณาเลือกไฟล์ที่เล็กลง')
+  if (status === 429) return new ApiError(status, 'มีคำขอมากเกินไป รอสักครู่แล้วลองใหม่')
+  if (status >= 500) return new ApiError(status, 'ระบบขัดข้องชั่วคราว กรุณาลองใหม่อีกครั้ง')
+  return new ApiError(status, msg ?? `ทำรายการไม่สำเร็จ (รหัส ${status})`)
+}
+
 function createHttpDataSource(baseUrl: string): DataSource {
   const inflight = new Map<string, Promise<unknown>>()
   const cache = new Map<string, { at: number; value: unknown }>()
@@ -306,15 +341,25 @@ function createHttpDataSource(baseUrl: string): DataSource {
 
   const request = async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
     const token = await tokenProvider()
-    const res = await fetch(`${baseUrl}${path}`, {
-      ...init,
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        ...init.headers,
-      },
-    })
-    if (!res.ok) throw new Error(`API ${res.status}: ${await res.text()}`)
+    let res: Response
+    try {
+      res = await fetch(`${baseUrl}${path}`, {
+        ...init,
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...init.headers,
+        },
+      })
+    } catch (err) {
+      console.warn('[api] เชื่อมต่อไม่ได้', path, err)
+      throw new ApiError(0, navigator.onLine === false ? 'ไม่มีการเชื่อมต่ออินเทอร์เน็ต ตรวจสอบเน็ตแล้วลองใหม่' : 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ตรวจสอบอินเทอร์เน็ตแล้วลองใหม่')
+    }
+    if (!res.ok) {
+      const body = await res.text().catch(() => '')
+      console.warn(`[api] ${init.method ?? 'GET'} ${path} → ${res.status}`, body)
+      throw apiErrorOf(res.status, body)
+    }
     return (res.status === 204 ? undefined : await res.json()) as T
   }
 
@@ -324,8 +369,10 @@ function createHttpDataSource(baseUrl: string): DataSource {
     async get(c, id) {
       try {
         return await read(c, `/${c}/${encodeURIComponent(id)}`)
-      } catch {
-        return undefined
+      } catch (err) {
+        // ไม่พบจริงเท่านั้นที่คืน undefined — เน็ตหลุด/เซิร์ฟเวอร์ล่มต้องแจ้งเป็นข้อผิดพลาด ไม่ใช่ "ไม่พบรายการ"
+        if (err instanceof ApiError && err.status === 404) return undefined
+        throw err
       }
     },
     async create(c, item) {

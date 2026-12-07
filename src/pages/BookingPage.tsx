@@ -6,11 +6,13 @@ import { ALL_BRANCHES, BranchSelect } from '../components/BranchSelect'
 import { CarImage } from '../components/CarImage'
 import { errorMessage, useToast } from '../components/Toast'
 import { Button, Card, CardHeader, ErrorText, Field, Input, LinkButton, Loading, Modal, Plate, Segmented, Select, Textarea } from '../components/ui'
+import { LoadFailed } from '../components/LoadErrorBar'
 import { useCurrentUser } from '../context/AuthContext'
 import { addDays, addMinutes, combine, fmtDateShort, fmtRange, fmtTime, pad, parseDateKey, toDateKey } from '../lib/date'
 import { useBookingBranch } from '../lib/bookingBranch'
 import { cn, fmtKm } from '../lib/format'
 import { useQuery } from '../lib/useQuery'
+import { licenseState } from '../lib/license'
 import { Link, navigate, useLocation } from '../router'
 import { bookingService, UnreturnedCarError, type BookingInput, type DriverClash } from '../services/bookingService'
 import { branchService } from '../services/branchService'
@@ -19,11 +21,27 @@ import { settingsService } from '../services/settingsService'
 import { userService } from '../services/userService'
 import type { Destination, GeoPoint } from '../types'
 
+/** ใบขับขี่ของผู้ขับหมดอายุ หรือจะหมดก่อนวันใช้รถ → แจ้งเตือน (ยังจองได้ — ไม่บังคับ) */
+function LicenseNotice({ driver, self, until }: { driver?: { licenseExpiry?: string; name: string }; self: boolean; until: Date | null }) {
+  const s = licenseState(driver)
+  if (s.kind === 'none' || s.kind === 'ok') return null
+  const beforeTrip = until ? new Date(`${s.expiry}T23:59:59`).getTime() < until.getTime() : s.kind === 'expired'
+  if (s.kind === 'soon' && !beforeTrip) return null
+  const who = self ? 'ใบขับขี่ของคุณ' : `ใบขับขี่ของ ${driver?.name}`
+  return (
+    <p className={cn('mt-2 rounded-lg px-3 py-2 text-[13px] leading-snug', s.kind === 'expired' ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-800')} role="status">
+      {s.kind === 'expired' ? `${who}หมดอายุแล้ว` : `${who}จะหมดอายุก่อนวันใช้รถ`} ({fmtDateShort(parseDateKey(s.expiry))}) · กรุณาต่ออายุก่อนขับ{self ? ' แล้วอัปเดตในโปรไฟล์' : ''}
+    </p>
+  )
+}
+
 export function BookingPage({ carId }: { carId: string }) {
   const user = useCurrentUser()
   const toast = useToast()
   const { search } = useLocation()
   const editId = search.get('edit')
+  /** จองแบบเดิมอีกครั้ง: เติมวัตถุประสงค์/ผู้ขับ/ปลายทางจากรายการเก่า (เลือกเวลาใหม่) */
+  const againId = editId ? null : search.get('again')
 
   const [dateKey, setDateKey] = useState(toDateKey())
   const [start, setStart] = useState<string | null>(null) // HH:mm
@@ -49,18 +67,23 @@ export function BookingPage({ carId }: { carId: string }) {
   const [returnId, setReturnId] = useState<string | null>(null)
   const initialized = useRef<string | null>(null)
 
-  const { data, loading } = useQuery(async () => {
-    const [car, cars, settings, users, editing, branches] = await Promise.all([
+  const { data, loading, error: loadError } = useQuery(async () => {
+    const [car, cars, settings, users, editing, branches, again, recent] = await Promise.all([
       carService.get(carId),
       carService.list(),
       settingsService.get(),
       userService.list(),
       editId ? bookingService.get(editId) : Promise.resolve(undefined),
       branchService.list(),
+      againId ? bookingService.get(againId) : Promise.resolve(undefined),
+      bookingService.listForUser(user.id),
     ])
     const busy = await bookingService.busyBlocks(carId, dateKey, editId ?? undefined)
-    return { car, cars, settings, users, editing, busy, branches }
-  }, [carId, dateKey, editId])
+    // วัตถุประสงค์ที่ใช้บ่อยล่าสุด (ไม่ซ้ำ) — แตะเพื่อกรอกเร็ว
+    const recentPurposes = [...new Set(recent.filter((b) => b.bookedById === user.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((b) => b.purpose.trim()).filter(Boolean))].slice(0, 4)
+    const mine = again && (again.bookedById === user.id || again.driverId === user.id) ? again : undefined
+    return { car, cars, settings, users, editing, busy, branches, again: mine, recentPurposes }
+  }, [carId, dateKey, editId, againId])
   const [, setBookingBranch] = useBookingBranch(data?.branches)
 
   // โหมดแก้ไข: เติมค่าจากการจองเดิมครั้งเดียว
@@ -80,6 +103,19 @@ export function BookingPage({ carId }: { carId: string }) {
     setPickupPin(b.pickupPin ?? null)
     setPickupOn(!!b.pickupPin)
   }, [data?.editing, user.id])
+
+  // จองแบบเดิมอีกครั้ง: เติมรายละเอียด (ไม่เติมเวลา — ให้เลือกช่วงว่างใหม่)
+  useEffect(() => {
+    const b = data?.again
+    if (!b || initialized.current === `again-${b.id}`) return
+    initialized.current = `again-${b.id}`
+    setPurpose(b.purpose)
+    setPassengers(b.passengers)
+    setForOther(b.driverId !== user.id)
+    setDriverId(b.driverId)
+    setDestination(b.destination ?? null)
+    setDestText(b.destination?.label ?? '')
+  }, [data?.again, user.id])
 
   // ตรวจตั้งแต่ตอนเลือกเวลา/ผู้ขับ: ผู้ขับมีรถที่ยังไม่คืน หรือจองเวลาทับอยู่แล้ว (ไม่ต้องรอกดยืนยัน)
   const checkDriver = forOther ? (driverId !== user.id ? driverId : null) : user.id
@@ -105,8 +141,9 @@ export function BookingPage({ carId }: { carId: string }) {
   }, [settings])
 
   if (loading && !data) return <Loading />
+  if (loadError && !data) return <LoadFailed message={loadError} />
   if (data?.car && data.car.id !== carId) return <Loading />
-  if (!data?.car) {
+  if (!data?.car || data.car.removedAt) {
     return (
       <Card className="p-8 text-center">
         <p className="font-semibold">ไม่พบรถคันนี้</p>
@@ -256,7 +293,7 @@ export function BookingPage({ carId }: { carId: string }) {
                 <button type="button" onClick={() => { setPickerBranch(null); setCarPickerOpen(true) }} className="-my-1 -mr-1 shrink-0 rounded-md px-1.5 py-1 text-[13px] font-medium text-brand active:bg-brand-soft">เปลี่ยนรถ</button>
               </div>
               <p className="num mt-0.5 text-[12.5px] text-muted"><span className="font-medium text-ink/80">{car.plate}</span> · {car.fuel} · {car.seats} ที่ · {fmtKm(car.mileage)}</p>
-              <p className="mt-0.5 flex items-center gap-1 text-[12.5px] text-muted"><MapPin className="size-3.5 shrink-0" /><span className="truncate">{[carBranch, car.parkingSpot].filter(Boolean).join(' · ')}</span></p>
+              <p className="mt-0.5 flex items-start gap-1 text-[12.5px] text-muted"><MapPin className="mt-[2px] size-3.5 shrink-0" /><span className="line-clamp-2 leading-snug break-words">{[carBranch, car.parkingSpot].filter(Boolean).join(' · ')}</span></p>
             </div>
           </Card>
           <Card className="hidden overflow-hidden sm:flex">
@@ -287,8 +324,8 @@ export function BookingPage({ carId }: { carId: string }) {
             </div>
           </Card>
 
-          <Card className="scroll-mt-20">
-            <span id="availability" className="block scroll-mt-20" />
+          <Card className="scroll-mt-6">
+            <span id="availability" className="block scroll-mt-6" />
             <CardHeader icon={CalendarDays} title="ตารางว่างรายชั่วโมง" subtitle="แตะเวลาเริ่ม แล้วแตะเวลาสิ้นสุด" />
             <div className="p-5">
               {/* เลือกวัน: 7 วันพอดีหนึ่งแถว ไม่ต้องเลื่อนบนมือถือ · วันที่ไกลกว่านั้นกด "วันอื่น" (ปฏิทินของเครื่อง) */}
@@ -332,8 +369,8 @@ export function BookingPage({ carId }: { carId: string }) {
                   <ul className="space-y-1.5 text-sm">
                     {busy.map((b) => (
                       <li key={b.bookingId} className="flex items-center justify-between gap-3 rounded-lg bg-red-50 px-3 py-2 ring-1 ring-red-100 ring-inset">
-                        <span className="flex items-center gap-2 font-medium text-red-700"><span className="size-1.5 shrink-0 rounded-full bg-red-500" />{fmtTime(b.start)}–{fmtTime(b.end)}</span>
-                        <span className="truncate text-red-700/75">{users.find((u) => u.id === b.driverId)?.name ?? 'พนักงาน'}</span>
+                        <span className="flex shrink-0 items-center gap-2 font-medium whitespace-nowrap text-red-700"><span className="size-1.5 shrink-0 rounded-full bg-red-500" />{fmtTime(b.start)}–{fmtTime(b.end)}</span>
+                        <span className="min-w-0 text-right leading-snug break-words text-red-700/75">{users.find((u) => u.id === b.driverId)?.name ?? 'พนักงาน'}</span>
                       </li>
                     ))}
                   </ul>
@@ -345,8 +382,8 @@ export function BookingPage({ carId }: { carId: string }) {
 
         {/* ขวา: ฟอร์มจอง + ปุ่มยืนยัน */}
         <div className="lg:col-span-5">
-          <Card className="scroll-mt-20 lg:sticky lg:top-24">
-            <span id="booking-form" className="block scroll-mt-20" />
+          <Card className="scroll-mt-6 lg:sticky lg:top-8">
+            <span id="booking-form" className="block scroll-mt-6" />
             <CardHeader title="รายละเอียดการจอง" subtitle={fmtDateShort(parseDateKey(dateKey))} />
             <div className="space-y-4 p-5">
               <div className="grid grid-cols-2 gap-3">
@@ -373,6 +410,16 @@ export function BookingPage({ carId }: { carId: string }) {
               <Field label="วัตถุประสงค์">
                 <Textarea value={purpose} onChange={(e) => setPurpose(e.target.value)} placeholder="เช่น พบลูกค้า, ส่งเอกสาร" rows={2} />
               </Field>
+              {!purpose.trim() && data.recentPurposes.length > 0 && (
+                <div className="-mt-2 flex flex-wrap items-center gap-1.5" aria-label="วัตถุประสงค์ที่ใช้ล่าสุด">
+                  <span className="text-[12px] text-muted">ล่าสุด:</span>
+                  {data.recentPurposes.map((p) => (
+                    <button key={p} type="button" onClick={() => setPurpose(p)} className="max-w-full truncate rounded-full border border-line bg-white px-3 py-1.5 text-[12.5px] transition-colors hover:border-brand hover:text-brand">
+                      {p}
+                    </button>
+                  ))}
+                </div>
+              )}
               <Field label="จำนวนผู้โดยสาร (รวมผู้ขับ)">
                 <Input type="number" min={1} max={car.seats} value={passengers} onChange={(e) => setPassengers(Math.max(1, Number(e.target.value) || 1))} />
               </Field>
@@ -392,6 +439,7 @@ export function BookingPage({ carId }: { carId: string }) {
                   </Select>
                 )}
                 {clash && forOther && <ClashNotice clash={clash} />}
+                <LicenseNotice driver={driver} self={!forOther} until={selEnd} />
               </div>
 
               <Field label="ปลายทาง (ไม่บังคับ)">

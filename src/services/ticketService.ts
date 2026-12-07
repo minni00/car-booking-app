@@ -1,6 +1,8 @@
 import type { Booking, Ticket } from '../types'
 import { auditService } from './auditService'
 import { db, newId, type ListQuery } from './dataSource'
+import { requireStaff } from './guard'
+import { notificationService, notifySafely } from './notificationService'
 
 export type TicketInput = Omit<Ticket, 'id' | 'createdAt' | 'matchedBookingId' | 'matchedDriverId'>
 
@@ -49,6 +51,7 @@ export const ticketService = {
   },
 
   async create(input: TicketInput): Promise<Ticket> {
+    await requireStaff()
     validate(input)
     const m = await matchDriver(input.carId, input.occurredAt)
     const ticket = await db.create('tickets', {
@@ -59,10 +62,13 @@ export const ticketService = {
       createdAt: new Date().toISOString(),
     })
     await auditService.record('ticket', 'create', { id: ticket.id, after: ticket })
+    // แจ้งผู้ขับในแอปทันที (จับคู่ไม่ได้ = ไม่แจ้ง) — แจ้งไม่สำเร็จไม่ทำให้บันทึกใบสั่งล้มเหลว
+    await notifySafely(() => notificationService.ticketIssued(ticket))
     return ticket
   },
 
   async update(id: string, input: TicketInput): Promise<Ticket> {
+    await requireStaff()
     validate(input)
     const m = await matchDriver(input.carId, input.occurredAt)
     const before = await db.get('tickets', id)
@@ -72,6 +78,7 @@ export const ticketService = {
   },
 
   async remove(id: string): Promise<void> {
+    await requireStaff()
     const before = await db.get('tickets', id)
     await db.remove('tickets', id)
     await auditService.record('ticket', 'delete', { id, before })

@@ -10,6 +10,9 @@ export interface User {
   department: string
   phone: string
   role: Role
+  /** เลขใบขับขี่ / วันหมดอายุ (YYYY-MM-DD) — ไม่บังคับ ใช้แจ้งเตือนก่อนหมดอายุ */
+  licenseNo?: string
+  licenseExpiry?: string
   entraOid?: string
   createdAt: string
   lastLoginAt?: string
@@ -90,6 +93,8 @@ export interface Car {
   lastServiceMileage: number
   /** สาขาที่รถสังกัด — null/ไม่มี = ยังไม่ระบุสาขา */
   branchId?: string | null
+  /** เวลาที่แอดมินลบรถ — เก็บแถวไว้ให้ประวัติ/รายงานเดิมยังแสดงทะเบียนได้ · ไม่แสดงในรายการรถและจองไม่ได้ */
+  removedAt?: string | null
 }
 
 /** overdue = เกินกำหนดคืนรถ (ยังใช้รถอยู่) — ระบบเปลี่ยนให้อัตโนมัติจาก in_progress เมื่อเลยเวลาคืน */
@@ -134,6 +139,21 @@ export interface FuelLog {
   slip: Attachment | null
 }
 
+/** ค่าใช้จ่ายระหว่างทางอื่นนอกจากน้ำมัน */
+export type ExpenseKind = 'toll' | 'parking' | 'other'
+
+export interface ExpenseLog {
+  id: string
+  at: string // ISO
+  kind: ExpenseKind
+  method: FuelPay
+  amount: number
+  /** เช่น ด่านดินแดง, ลานจอดสยามพารากอน */
+  note?: string
+  /** รูปใบเสร็จ/สลิป — บังคับเมื่อสำรองจ่าย */
+  slip: Attachment | null
+}
+
 export interface ExtensionRequest {
   id: string
   requestedEnd: string
@@ -173,6 +193,8 @@ export interface Booking {
   fuelMethod?: FuelMethod
   fuelAmount?: number
   fuelSlip?: Attachment | null
+  /** ค่าทางด่วน / ที่จอดรถ / อื่น ๆ ระหว่างใช้รถ */
+  expenses?: ExpenseLog[]
   extensions?: ExtensionRequest[]
   /** รูปหน้าปัดเลขไมล์ (บังคับ) */
   startOdometerPhoto?: Attachment | null
@@ -272,6 +294,10 @@ export interface Settings {
   overdueNotifyMinutes?: number
   /** เตือนซ้ำทุกกี่นาทีเมื่อยังไม่คืนรถ (ค่าเริ่มต้น 30) */
   overdueRepeatMinutes?: number
+  /** ผู้ติดต่อฝ่ายยานพาหนะ (ชื่อ/หน่วยงาน) — แสดงคู่กับเบอร์ด้านล่าง */
+  fleetContactName?: string
+  /** เบอร์ติดต่อฝ่ายยานพาหนะ: ปุ่มโทรในหน้าระหว่างใช้รถ แจ้งรถเสีย/อุบัติเหตุ และหน้าคู่มือ */
+  fleetContactPhone?: string
 }
 
 // ---------------- ประวัติการแก้ไข (Audit log) ----------------
@@ -323,6 +349,8 @@ export type EmailKind =
   | 'trip_reminder'
   | 'trip_alert'
   | 'car_returned'
+  /** แอดมินบันทึกใบสั่งจราจร → แจ้งผู้ขับที่ระบบจับคู่ได้ (bookingId = การจองที่จับคู่) */
+  | 'ticket_issued'
   // แอดมิน / ผู้ดูแล
   | 'no_show'
   | 'car_problem'

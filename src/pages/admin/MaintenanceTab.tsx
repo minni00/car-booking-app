@@ -22,8 +22,8 @@ export function MaintenanceTab() {
   const [editing, setEditing] = useState<Editing | null>(null)
   const [exportOpen, setExportOpen] = useState(false)
   const { data, loading } = useQuery(async () => {
-    const [records, cars, settings] = await Promise.all([maintenanceService.list(), carService.list(), settingsService.get()])
-    return { records, cars, settings, alerts: maintenanceService.alerts(cars, settings) }
+    const [records, cars, settings] = await Promise.all([maintenanceService.list(), carService.listAll(), settingsService.get()])
+    return { records, cars, settings, alerts: maintenanceService.alerts(cars.filter((c) => !c.removedAt), settings) }
   })
 
   if (loading || !data) return <Loading />
@@ -161,7 +161,7 @@ export function MaintenanceTab() {
                   <p>{r.description}</p>
                   {r.nextDueDate && <p className="text-xs text-muted">หมดอายุใหม่ {fmtDate(r.nextDueDate)}</p>}
                 </Td>
-                <Td className="whitespace-nowrap text-muted">{r.vendor || '—'}</Td>
+                <Td className="min-w-[110px] text-muted">{r.vendor || '—'}</Td>
                 <Td className="whitespace-nowrap">{fmtKm(r.mileage)}</Td>
                 <Td className="font-medium whitespace-nowrap">{fmtBaht(r.cost)}</Td>
                 <Td>
@@ -190,7 +190,7 @@ export function MaintenanceTab() {
         rows={exportRows}
         onConfirm={confirmExport}
       />
-      {editing && <MaintenanceFormModal key={editing.record?.id ?? 'new'} editing={editing} cars={cars} onClose={() => setEditing(null)} />}
+      {editing && <MaintenanceFormModal key={editing.record?.id ?? 'new'} editing={editing} cars={cars.filter((c) => !c.removedAt || c.id === editing.record?.carId)} onClose={() => setEditing(null)} />}
     </div>
   )
 }

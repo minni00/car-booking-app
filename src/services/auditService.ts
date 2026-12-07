@@ -44,9 +44,10 @@ const FIELDS: Record<AuditEntity, Record<string, string>> = {
     'insurance.company': 'บริษัทประกัน', 'insurance.policyNo': 'เลขกรมธรรม์', 'insurance.type': 'ประเภทประกัน', 'insurance.phone': 'เบอร์ประกัน', 'insurance.expiry': 'ประกันหมดอายุ', image: 'รูปรถ',
   },
   branch: { code: 'รหัสสาขา', name: 'ชื่อสาขา', address: 'ที่อยู่', phone: 'โทรศัพท์' },
-  user: { name: 'ชื่อ', email: 'อีเมล', department: 'แผนก', phone: 'เบอร์โทร', role: 'สิทธิ์' },
+  user: { name: 'ชื่อ', email: 'อีเมล', department: 'แผนก', phone: 'เบอร์โทร', role: 'สิทธิ์', licenseNo: 'เลขใบขับขี่', licenseExpiry: 'ใบขับขี่หมดอายุ' },
   settings: {
     bufferMinutes: 'Buffer Time (นาที)', noShowMinutes: 'ตัดสิทธิ์ No-Show (นาที)', dayStartHour: 'เวลาเริ่มวัน', dayEndHour: 'เวลาสิ้นสุดวัน', serviceIntervalKm: 'รอบเช็กระยะ (กม.)',
+    fleetContactName: 'ผู้ติดต่อฝ่ายยานพาหนะ', fleetContactPhone: 'เบอร์ติดต่อฝ่ายยานพาหนะ',
     pickupReminderMinutes: 'เตือนก่อนรับรถ (นาที)', returnReminderMinutes: 'เตือนก่อนคืนรถ (นาที)', overdueNotifyMinutes: 'แจ้งใช้รถเกินเวลา (นาที)', overdueRepeatMinutes: 'เตือนซ้ำทุก (นาที)',
   },
   ticket: { carId: 'รถ', occurredAt: 'วันเวลาที่ทำผิด', location: 'สถานที่', violation: 'ข้อหา', amount: 'ค่าปรับ (บาท)', status: 'สถานะ', matchedDriverId: 'ผู้ขับ', attachment: 'ไฟล์ใบสั่ง' },

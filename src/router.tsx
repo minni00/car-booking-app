@@ -5,7 +5,24 @@ import { useSyncExternalStore, type AnchorHTMLAttributes, type MouseEvent } from
 const listeners = new Set<() => void>()
 const notify = () => listeners.forEach((l) => l())
 
-window.addEventListener('popstate', notify)
+/** พื้นที่เลื่อนเนื้อหาของ AppShell (Fixed Layout) — แถบหัวไม่เลื่อนตาม */
+const scrollArea = () => document.getElementById('app-scroll')
+/** ตำแหน่งเลื่อนล่าสุดของแต่ละหน้า — กดย้อนกลับแล้วกลับไปตำแหน่งเดิม */
+const scrollMemory = new Map<string, number>()
+
+window.addEventListener('popstate', () => {
+  notify()
+  const top = scrollMemory.get(getSnapshot()) ?? 0
+  // ข้อมูลหน้าโหลดตามมาทีหลัง → ลองซ้ำจนหน้ายาวพอเลื่อนถึงตำแหน่งเดิม (สูงสุด ~1.5 วินาที)
+  let tries = 0
+  const restore = () => {
+    const area = scrollArea()
+    if (!area) return
+    area.scrollTo({ top })
+    if (Math.abs(area.scrollTop - top) > 2 && ++tries < 30) setTimeout(restore, 50)
+  }
+  requestAnimationFrame(restore)
+})
 
 function subscribe(fn: () => void) {
   listeners.add(fn)
@@ -18,10 +35,13 @@ const getSnapshot = () => window.location.pathname + window.location.search
 
 export function navigate(to: string, opts: { replace?: boolean } = {}): void {
   if (to === getSnapshot()) return
+  const area = scrollArea()
+  if (area) scrollMemory.set(getSnapshot(), area.scrollTop)
   if (opts.replace) history.replaceState(null, '', to)
   else history.pushState(null, '', to)
   notify()
   window.scrollTo({ top: 0 })
+  area?.scrollTo({ top: 0 })
   // แนวนอนบนจอสัมผัส: หน้าเลื่อนภายใน #root (ดู index.css html.tl)
   document.getElementById('root')?.scrollTo({ top: 0 })
 }

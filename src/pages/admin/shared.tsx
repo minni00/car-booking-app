@@ -21,7 +21,7 @@ export function Table({ head, children, empty, mobile }: { head: ReactNode[]; ch
       )}
       <div className={cn('overflow-x-auto rounded-2xl border border-line bg-white', mobile != null && 'hidden xl:block')}>
         <table className="w-full min-w-[760px] text-left text-sm">
-          <thead className="bg-paper/70 text-xs text-muted">
+          <thead className="bg-paper/70 text-xs text-muted [&_th:last-child]:sticky [&_th:last-child]:right-0 [&_th:last-child]:bg-[#f7f8fa]">
             <tr>
               {head.map((h, i) => (
                 <th key={i} className="px-4 py-3 font-medium whitespace-nowrap">
@@ -31,7 +31,7 @@ export function Table({ head, children, empty, mobile }: { head: ReactNode[]; ch
             </tr>
           </thead>
           {/* hover พื้นอ่อนทุกแถว (ใช้ร่วมทุกแท็บ) */}
-          <tbody className="divide-y divide-line [&>tr]:transition-colors [&>tr:hover]:bg-paper">
+          <tbody className="divide-y divide-line [&>tr]:transition-colors [&>tr:hover]:bg-paper [&>tr>td:last-child]:sticky [&>tr>td:last-child]:right-0 [&>tr>td:last-child]:bg-white [&>tr:hover>td:last-child]:bg-paper">
             {children}
             {empty && (
               <tr>

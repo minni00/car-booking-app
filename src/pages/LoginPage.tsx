@@ -92,18 +92,20 @@ export function LoginPage() {
             {busy !== 'entra' && <MicrosoftLogo />}
             ดำเนินการต่อด้วย Microsoft
           </Button>
-          {!config.entra.enabled && <p className="mt-2 text-xs text-muted">ยังไม่ได้ตั้งค่า Entra ID ใน .env ใช้บัญชีทดลองด้านล่างได้</p>}
+          {!config.entra.enabled && <p className="mt-2 text-xs text-muted">{config.demoLogin ? 'ยังไม่ได้ตั้งค่า Entra ID ใน .env ใช้บัญชีทดลองด้านล่างได้' : 'ยังเข้าสู่ระบบด้วย Microsoft ไม่ได้ กรุณาติดต่อฝ่ายไอที'}</p>}
 
+          {config.demoLogin && (
           <div className="mt-12">
             <p className="text-[12px] font-medium tracking-wide text-muted">บัญชีทดลอง</p>
             <div className="mt-3 divide-y divide-line border-y border-line">
               <DemoRow label="ทดลองเป็นพนักงาน" hint="สมชาย ใจดี · ฝ่ายขาย" loading={busy === 'user'} onClick={() => void run('user', () => loginDemo('user'))} />
               <DemoRow label="ทดลองเป็นเพื่อนที่ถูกจองให้" hint="ธนกร มีสุข · สมชายจองรถให้" loading={busy === 'friend'} onClick={() => void run('friend', loginDemoFriend)} />
-              <DemoRow label="ทดลองเป็นแอดมิน" hint="ปิยะ รักษ์ดี · จัดการข้อมูล" loading={busy === 'admin'} onClick={() => void run('admin', () => loginDemo('admin'))} />
-              <DemoRow label="ทดลองเป็นผู้ดูแล" hint="วรรณา ศรีสุข · ตั้งค่า & สิทธิ์" loading={busy === 'system_admin'} onClick={() => void run('system_admin', () => loginDemo('system_admin'))} />
+              <DemoRow label="ทดลองเป็นแอดมิน" hint="ปิยะ รักษ์ดี · ทุกเมนูแอดมิน" loading={busy === 'admin'} onClick={() => void run('admin', () => loginDemo('admin'))} />
+              <DemoRow label="ทดลองเป็นผู้ดูแล" hint="วรรณา ศรีสุข · ทุกเมนู + ตั้งสิทธิ์ผู้ดูแล" loading={busy === 'system_admin'} onClick={() => void run('system_admin', () => loginDemo('system_admin'))} />
               <DemoRow label="จำลองพนักงานใหม่ล็อกอินครั้งแรก (JIT)" hint="สร้างบัญชีอัตโนมัติ สิทธิ์พนักงาน" loading={busy === 'jit'} onClick={() => void run('jit', loginDemoNewEmployee)} />
             </div>
           </div>
+          )}
         </div>
         <p className="text-center text-[11px] text-muted lg:text-left">
           <span className="num">© FLEETGO MCS</span> ·{' '}

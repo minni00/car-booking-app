@@ -133,8 +133,8 @@ export function createSeed(now = new Date()): Seed {
   const users: User[] = [
     { id: DEMO_ADMIN_ID, email: 'admin@fleetgo.co.th', name: 'วรรณา ศรีสุข', department: 'ฝ่ายบริหารยานพาหนะ', phone: '081-234-5678', role: 'system_admin', createdAt: created },
     DEMO_STAFF_USER(created),
-    { id: DEMO_USER_ID, email: 'somchai@fleetgo.co.th', name: 'สมชาย ใจดี', department: 'ฝ่ายขาย', phone: '089-111-2233', role: 'user', createdAt: created },
-    { id: 'u-emp-02', email: 'napat@fleetgo.co.th', name: 'ณภัทร วงศ์ทอง', department: 'ฝ่ายวิศวกรรม', phone: '086-555-0101', role: 'user', createdAt: created },
+    { id: DEMO_USER_ID, email: 'somchai@fleetgo.co.th', name: 'สมชาย ใจดี', department: 'ฝ่ายขาย', phone: '089-111-2233', role: 'user', licenseNo: '64001234', licenseExpiry: dateOnly(now, 20), createdAt: created },
+    { id: 'u-emp-02', email: 'napat@fleetgo.co.th', name: 'ณภัทร วงศ์ทอง', department: 'ฝ่ายวิศวกรรม', phone: '086-555-0101', role: 'user', licenseNo: '61009876', licenseExpiry: dateOnly(now, 400), createdAt: created },
     { id: 'u-emp-03', email: 'kanya@fleetgo.co.th', name: 'กัญญา ประเสริฐ', department: 'ฝ่ายบัญชี', phone: '087-222-9090', role: 'user', createdAt: created },
     { id: 'u-emp-04', email: 'thanakorn@fleetgo.co.th', name: 'ธนกร มีสุข', department: 'ฝ่ายขาย', phone: '085-777-3131', role: 'user', createdAt: created },
   ]
@@ -163,13 +163,13 @@ export function createSeed(now = new Date()): Seed {
     // คิวในอนาคต
     { id: 'bk-1002', carId: 'car-04', bookedById: DEMO_USER_ID, driverId: 'u-emp-04', purpose: 'ส่งเอกสารสรรพากร (จองแทนธนกร)', passengers: 1, start: at(now, 2, 13), end: at(now, 2, 15), status: 'upcoming', createdAt: at(now, -1, 10) },
     // ประวัติ
-    { id: 'bk-0901', carId: 'car-01', bookedById: DEMO_USER_ID, driverId: DEMO_USER_ID, purpose: 'ออกบูธงานแสดงสินค้า ไบเทค', passengers: 3, start: at(now, -3, 8), end: at(now, -3, 17), status: 'completed', createdAt: at(now, -6, 9), actualStart: at(now, -3, 8, 10), actualEnd: at(now, -3, 16, 45), startMileage: 47980, endMileage: 48210, returnParkingSpot: 'B1 · เสา A3', returnKeyLocation: 'ตู้กุญแจ ชั้น 1 ช่อง 01', fuelMethod: 'company_card', fuelAmount: 1200, startPhotos: [], endPhotos: [] },
+    { id: 'bk-0901', carId: 'car-01', bookedById: DEMO_USER_ID, driverId: DEMO_USER_ID, purpose: 'ออกบูธงานแสดงสินค้า ไบเทค', passengers: 3, start: at(now, -3, 8), end: at(now, -3, 17), status: 'completed', createdAt: at(now, -6, 9), actualStart: at(now, -3, 8, 10), actualEnd: at(now, -3, 16, 45), startMileage: 47980, endMileage: 48210, returnParkingSpot: 'B1 · เสา A3', returnKeyLocation: 'ตู้กุญแจ ชั้น 1 ช่อง 01', fuelMethod: 'company_card', fuelAmount: 1200, expenses: [{ id: 'exp-0901-1', at: at(now, -3, 8, 40), kind: 'toll', method: 'company_card', amount: 50, note: 'ด่านดินแดง', slip: null }, { id: 'exp-0901-2', at: at(now, -3, 9, 5), kind: 'toll', method: 'company_card', amount: 45, note: 'ด่านบางนา', slip: null }, { id: 'exp-0901-3', at: at(now, -3, 16, 10), kind: 'parking', method: 'company_card', amount: 120, note: 'ลานจอดไบเทค', slip: null }], startPhotos: [], endPhotos: [], roadIssues: [{ at: at(now, -3, 13, 20), kind: 'accident', note: 'ถูกรถกระบะชนท้ายขณะจอดติดไฟแดง แยกบางนา กันชนหลังบุบ ไฟท้ายแตก', photos: [], accident: { injured: false, otherParty: 'กระบะ 3ฒต 4521 กรุงเทพฯ', claimNo: 'CLM-6912-00418', gps: { lat: 13.6681, lng: 100.6347, label: 'GPS ±12 ม.' } } }] },
     { id: 'bk-0902', carId: 'car-06', bookedById: DEMO_USER_ID, driverId: DEMO_USER_ID, purpose: 'ประชุมสาขาบางนา', passengers: 1, start: at(now, -8, 13), end: at(now, -8, 16), status: 'cancelled', createdAt: at(now, -10, 9) },
     // คนอื่นจองไว้วันนี้ (ให้ตารางว่างมีช่องไม่ว่าง)
     { id: 'bk-1003', carId: 'car-01', bookedById: 'u-emp-02', driverId: 'u-emp-02', purpose: 'ตรวจหน้างานโครงการ', passengers: 2, start: at(now, 0, 9), end: at(now, 0, 12), status: 'upcoming', createdAt: at(now, -1, 9) },
     { id: 'bk-1004', carId: 'car-01', bookedById: 'u-emp-03', driverId: 'u-emp-03', purpose: 'ไปธนาคาร', passengers: 1, start: at(now, 0, 14), end: at(now, 0, 16), status: 'upcoming', createdAt: at(now, -1, 11) },
     { id: 'bk-1005', carId: 'car-03', bookedById: 'u-emp-04', driverId: 'u-emp-04', purpose: 'รับ-ส่งทีมสัมมนา', passengers: 10, start: at(now, 1, 7), end: at(now, 1, 18), status: 'upcoming', createdAt: at(now, -3, 9) },
-    { id: 'bk-0903', carId: 'car-03', bookedById: 'u-emp-02', driverId: 'u-emp-02', purpose: 'ขนอุปกรณ์ไซต์งาน', passengers: 4, start: at(now, -5, 9), end: at(now, -5, 15), status: 'completed', createdAt: at(now, -7, 9), actualStart: at(now, -5, 9, 5), actualEnd: at(now, -5, 15, 20), startMileage: 96700, endMileage: 96880, fuelMethod: 'reimburse', fuelAmount: 900, startPhotos: [], endPhotos: [] },
+    { id: 'bk-0903', carId: 'car-03', bookedById: 'u-emp-02', driverId: 'u-emp-02', purpose: 'ขนอุปกรณ์ไซต์งาน', passengers: 4, start: at(now, -5, 9), end: at(now, -5, 15), status: 'completed', createdAt: at(now, -7, 9), actualStart: at(now, -5, 9, 5), actualEnd: at(now, -5, 15, 20), startMileage: 96700, endMileage: 96880, fuelMethod: 'reimburse', fuelAmount: 900, expenses: [{ id: 'exp-0903-1', at: at(now, -5, 11, 0), kind: 'parking', method: 'company_card', amount: 60, note: 'ไซต์งานลาดกระบัง', slip: null }], startPhotos: [], endPhotos: [], roadIssues: [{ at: at(now, -5, 12, 40), kind: 'problem', note: 'ไฟเตือนแรงดันลมยางขึ้น ล้อหน้าซ้ายอ่อน แวะเติมลมที่ปั๊มแล้วขับต่อได้', photos: [] }] },
   ]
 
   for (const b of bookings) if (SEED_TRIP_DETAILS[b.id]) Object.assign(b, SEED_TRIP_DETAILS[b.id])
@@ -188,7 +188,7 @@ export function createSeed(now = new Date()): Seed {
   ]
 
   const settings: Settings[] = [
-    { id: 'global', bufferMinutes: 0, noShowMinutes: 30, dayStartHour: 7, dayEndHour: 21, serviceIntervalKm: 10000 },
+    { id: 'global', bufferMinutes: 0, noShowMinutes: 30, dayStartHour: 7, dayEndHour: 21, serviceIntervalKm: 10000, fleetContactName: 'ฝ่ายบริหารยานพาหนะ', fleetContactPhone: '02-123-4567' },
   ]
 
   return { users, branches, devices, cars, bookings, tickets, maintenance, settings, notifications: [], auditLogs: [] }

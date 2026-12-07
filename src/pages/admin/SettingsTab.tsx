@@ -1,15 +1,16 @@
-import { AlarmClock, Save, Timer, TimerOff } from 'lucide-react'
+import { AlarmClock, Phone, Save, Timer, TimerOff } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { TestDataReset } from '../../components/AppDownload'
 import { BookingRules } from '../../components/BookingRules'
 import { config } from '../../config'
 import { errorMessage, useToast } from '../../components/Toast'
-import { Button, Card, CardHeader, Input, Loading, Segmented } from '../../components/ui'
+import { Button, Card, CardHeader, Field, Input, Loading, Segmented } from '../../components/ui'
 import { pad, toDateKey } from '../../lib/date'
 import { cn } from '../../lib/format'
 import { downloadCSV } from '../../lib/download'
 import { useQuery } from '../../lib/useQuery'
-import { SETTING_LIMITS, settingsService } from '../../services/settingsService'
+import { fleetContact, SETTING_LIMITS, settingsService } from '../../services/settingsService'
+import { userService } from '../../services/userService'
 import { alertMinutes } from '../../services/overdueRules'
 import type { Settings } from '../../types'
 import { ExportButton, ExportPreviewModal } from './shared'
@@ -23,11 +24,14 @@ const after12 = (min: number) => {
 export function SettingsTab() {
   const toast = useToast()
   const { data, loading } = useQuery(() => settingsService.get())
+  const { data: users } = useQuery(() => userService.list())
   const [buffer, setBuffer] = useState<Settings['bufferMinutes']>(0)
   const [noShow, setNoShow] = useState<Settings['noShowMinutes']>(30)
   const [pickup, setPickup] = useState(30)
   const [ret, setRet] = useState(30)
   const [overdue, setOverdue] = useState(15)
+  const [contactName, setContactName] = useState('')
+  const [contactPhone, setContactPhone] = useState('')
   const [busy, setBusy] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
 
@@ -39,6 +43,8 @@ export function SettingsTab() {
     setPickup(m.pickup)
     setRet(m.return)
     setOverdue(m.overdue)
+    setContactName(data.fleetContactName ?? '')
+    setContactPhone(data.fleetContactPhone ?? '')
   }, [data])
 
   if (loading || !data) return <Loading />
@@ -48,17 +54,21 @@ export function SettingsTab() {
   const pickupValid = inRange(pickup, SETTING_LIMITS.pickupReminder)
   const retValid = inRange(ret, SETTING_LIMITS.returnReminder)
   const overdueValid = inRange(overdue, SETTING_LIMITS.overdueNotify)
-  const dirty = buffer !== data.bufferMinutes || noShow !== data.noShowMinutes || pickup !== saved.pickup || ret !== saved.return || overdue !== saved.overdue
-  const allValid = bufferValid && noShowValid && pickupValid && retValid && overdueValid
+  const contactValid = !contactPhone.trim() || /^[0-9+\-\s]{3,20}$/.test(contactPhone.trim())
+  const contactDirty = contactName.trim() !== (data.fleetContactName ?? '') || contactPhone.trim() !== (data.fleetContactPhone ?? '')
+  const dirty = buffer !== data.bufferMinutes || noShow !== data.noShowMinutes || pickup !== saved.pickup || ret !== saved.return || overdue !== saved.overdue || contactDirty
+  const allValid = bufferValid && noShowValid && pickupValid && retValid && overdueValid && contactValid
+  // เบอร์ที่พนักงานเห็นตอนนี้ (ยังไม่ตั้ง = ใช้เบอร์แอดมินในรายชื่อ)
+  const effective = users ? fleetContact({ ...data, fleetContactName: contactName, fleetContactPhone: contactValid ? contactPhone : '' }, users) : null
   const exportFilename = `fleetgo-settings-${toDateKey()}.csv`
-  const exportHeaders = ['รหัสการตั้งค่า', 'Buffer Time (นาที)', 'ตัดสิทธิ์ No-Show (นาที)', 'เวลาเริ่มวัน', 'เวลาสิ้นสุดวัน', 'รอบเช็กระยะ (กม.)', 'เตือนก่อนรับรถ (นาที)', 'เตือนก่อนคืนรถ (นาที)', 'แจ้งเมื่อใช้รถเกินเวลา (นาที)']
-  const exportRows = [[data.id, data.bufferMinutes, data.noShowMinutes, data.dayStartHour, data.dayEndHour, data.serviceIntervalKm, saved.pickup, saved.return, saved.overdue]]
+  const exportHeaders = ['รหัสการตั้งค่า', 'Buffer Time (นาที)', 'ตัดสิทธิ์ No-Show (นาที)', 'เวลาเริ่มวัน', 'เวลาสิ้นสุดวัน', 'รอบเช็กระยะ (กม.)', 'เตือนก่อนรับรถ (นาที)', 'เตือนก่อนคืนรถ (นาที)', 'แจ้งเมื่อใช้รถเกินเวลา (นาที)', 'ผู้ติดต่อฝ่ายยานพาหนะ', 'เบอร์ติดต่อฝ่ายยานพาหนะ']
+  const exportRows = [[data.id, data.bufferMinutes, data.noShowMinutes, data.dayStartHour, data.dayEndHour, data.serviceIntervalKm, saved.pickup, saved.return, saved.overdue, data.fleetContactName ?? '', data.fleetContactPhone ?? '']]
   const confirmExport = () => downloadCSV(exportFilename, exportHeaders, exportRows)
 
   const save = async () => {
     setBusy(true)
     try {
-      await settingsService.update({ bufferMinutes: buffer, noShowMinutes: noShow, pickupReminderMinutes: pickup, returnReminderMinutes: ret, overdueNotifyMinutes: overdue })
+      await settingsService.update({ bufferMinutes: buffer, noShowMinutes: noShow, pickupReminderMinutes: pickup, returnReminderMinutes: ret, overdueNotifyMinutes: overdue, fleetContactName: contactName, fleetContactPhone: contactPhone })
       toast('บันทึกการตั้งค่าแล้ว มีผลทันที')
     } catch (err) {
       toast(errorMessage(err), 'error')
@@ -98,6 +108,42 @@ export function SettingsTab() {
             <AlertField title="ก่อนเวลารับรถ" who="ผู้ขับ" value={pickup} onChange={setPickup} presets={[15, 30, 60]} limits={SETTING_LIMITS.pickupReminder} example={pickupValid && <>รับรถ 12:00 → เตือนเวลา <b className="num font-medium text-ink">{after12(-pickup)}</b> น.</>} />
             <AlertField title="ก่อนเวลาคืนรถ" who="ผู้ขับ" value={ret} onChange={setRet} presets={[15, 30, 60]} limits={SETTING_LIMITS.returnReminder} example={retValid && <>คืนรถ 12:00 → เตือนเวลา <b className="num font-medium text-ink">{after12(-ret)}</b> น.</>} />
             <AlertField title="ใช้รถเกินเวลา" who="ผู้ขับ และแอดมิน" value={overdue} onChange={setOverdue} presets={[5, 15, 30]} limits={SETTING_LIMITS.overdueNotify} example={overdueValid && <>คืนรถ 12:00 ยังไม่คืน → แจ้งเวลา <b className="num font-medium text-ink">{after12(overdue)}</b> น.</>} />
+          </div>
+        </Card>
+        <Card>
+          <CardHeader icon={Phone} title="ช่องทางติดต่อฝ่ายยานพาหนะ" subtitle="ปุ่มโทรที่พนักงานเห็นตอนใช้รถ แจ้งรถเสีย/อุบัติเหตุ และในหน้าคู่มือ" />
+          <div className="space-y-4 p-5">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="ชื่อ / หน่วยงาน" optional>
+                <Input value={contactName} onChange={(e) => setContactName(e.target.value)} maxLength={60} placeholder="เช่น ฝ่ายบริหารยานพาหนะ" />
+              </Field>
+              <Field label="เบอร์โทร" hint={contactValid ? undefined : <span className="text-red-600">ใส่ได้เฉพาะตัวเลข - + และเว้นวรรค</span>}>
+                <Input type="tel" inputMode="tel" value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} maxLength={20} placeholder="เช่น 02-123-4567" className="num" />
+              </Field>
+            </div>
+            <dl className="divide-y divide-line rounded-xl bg-paper px-4 text-[13px] leading-snug">
+              <div className="flex gap-3 py-3">
+                <dt className="w-24 shrink-0 text-muted">พนักงานจะเห็น</dt>
+                <dd className="min-w-0">
+                  {effective ? (
+                    <>
+                      <span className="font-medium text-ink">{effective.name}</span> · <span className="num">{effective.phone}</span>
+                      {effective.source === 'admin' && <span className="mt-0.5 block text-amber-700">ยังไม่ได้ตั้งเบอร์ ระบบใช้เบอร์ของแอดมินในรายชื่อแทน</span>}
+                    </>
+                  ) : (
+                    <span className="text-amber-700">ไม่มีเบอร์ให้โทร (ยังไม่ตั้ง และแอดมินในรายชื่อไม่มีเบอร์)</span>
+                  )}
+                </dd>
+              </div>
+              <div className="flex gap-3 py-3">
+                <dt className="w-24 shrink-0 text-muted">เบอร์ประกัน</dt>
+                <dd className="min-w-0">ดึงจากข้อมูลรถแต่ละคัน แก้ได้ที่แท็บข้อมูลรถ → แก้ไข → ประกันภัย</dd>
+              </div>
+              <div className="flex gap-3 py-3">
+                <dt className="w-24 shrink-0 text-muted">1669</dt>
+                <dd className="min-w-0">เบอร์ฉุกเฉินการแพทย์ของประเทศ แสดงเมื่อแจ้งอุบัติเหตุ</dd>
+              </div>
+            </dl>
           </div>
         </Card>
         {/* มีการแก้ไข → แถบบันทึกค้างล่างจอ (มือถือ: เหนือเมนูล่าง) กดได้ทันทีไม่ต้องเลื่อนหา */}

@@ -5,10 +5,10 @@ import { existsSync, readFileSync } from 'node:fs'
  * FleetGo — แอป Android (android/) และ iOS (ios/) ใช้โค้ดเว็บชุดเดียวกัน + ค่าตั้งนี้ร่วมกัน
  * มี 2 โหมด (เลือกอัตโนมัติ)
  *
- * • โหมดทดสอบ (ยังไม่ได้ใส่ลิงก์เว็บ): แอปใช้ไฟล์เว็บที่แพ็กมาใน .apk + เก็บข้อมูลทดสอบในเครื่อง
- *   ใช้งานได้ทันทีไม่ต้องมีเซิร์ฟเวอร์ — แก้โค้ดแล้วต้อง build .apk ใหม่
+ * • โหมดทดสอบ (ยังไม่ได้ใส่ลิงก์เว็บ): แอปใช้ไฟล์เว็บที่แพ็กมาในตัวแอป + เก็บข้อมูลทดสอบแยกในแต่ละเครื่อง
+ *   ใช้งานได้ทันทีไม่ต้องมีเซิร์ฟเวอร์ — แก้โค้ดแล้วต้อง build แอปใหม่
  * • โหมด Auto-Update Web Shell (ใส่ลิงก์เว็บแล้ว): แอปโหลดหน้าเว็บจาก server.url ทุกครั้งที่เปิด
- *   deploy เว็บใหม่ = ผู้ใช้ได้เวอร์ชันใหม่ทันที ไม่ต้องติดตั้ง .apk ซ้ำ
+ *   ทุกเครื่อง (เว็บ / Android / iOS) ใช้ข้อมูลชุดเดียวกัน · deploy เว็บใหม่ = ผู้ใช้ได้เวอร์ชันใหม่ทันที ไม่ต้องติดตั้งแอปซ้ำ
  *
  * ตั้งลิงก์เว็บได้ 2 แบบ (เลือกอย่างใดอย่างหนึ่ง):
  *   1) ใส่ VITE_WEB_URL=https://... ใน .env.production (ใช้ร่วมกับหน้า Fallback ใน index.html)
@@ -41,16 +41,19 @@ const config: CapacitorConfig = {
         url: webUrl,
         cleartext: false,
         androidScheme: 'https',
+        // หน้าล็อกอิน Microsoft (Entra ID) ต้องเปิดในแอป — ไม่งั้นจะเด้งไปเบราว์เซอร์แล้วกลับเข้าแอปไม่ได้
+        // ถ้าบริษัทใช้ระบบยืนยันตัวตนอื่นร่วมด้วย (เช่น ADFS) ให้เพิ่มโดเมนนั้นที่นี่
+        allowNavigation: ['login.microsoftonline.com', 'login.microsoft.com', 'login.live.com'],
         // โหลดเว็บจากเซิร์ฟเวอร์ไม่สำเร็จ (ไม่มีอินเทอร์เน็ต/เซิร์ฟเวอร์ล่ม) → แสดงหน้า Fallback จากไฟล์ในเครื่อง (dist/index.html)
         errorPath: 'index.html',
       }
     : {
-        // โหมดทดสอบ: เปิดไฟล์ใน .apk ที่ https://localhost
+        // โหมดทดสอบ: เปิดไฟล์ในแอปที่ https://localhost (Android) / capacitor://localhost (iOS)
         cleartext: false,
         androidScheme: 'https',
       },
   plugins: {
-    // ฉีดตัวแปร --safe-area-inset-* ให้ CSS (pt-safe / pb-safe) บน Android แบบ edge-to-edge
+    // ฉีดตัวแปร --safe-area-inset-* ให้ CSS (pt-safe / pb-safe) บน Android แบบ edge-to-edge (iOS ใช้ env() อยู่แล้ว)
     SystemBars: {
       insetsHandling: 'css',
       initialViewportFitValueHint: 'cover',

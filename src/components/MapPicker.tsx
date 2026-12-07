@@ -3,7 +3,7 @@ import 'leaflet/dist/leaflet.css'
 import { Crosshair, Loader2, MapPin, Search, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { GeoPoint } from '../types'
-import { getCurrentPosition } from '../lib/geo'
+import { getCurrentPosition, roundCoord } from '../lib/geo'
 import { Button, Input } from './ui'
 
 /**
@@ -52,7 +52,7 @@ export default function MapPicker({ value, onChange, searchable = true, gpsLabel
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
     }).addTo(map)
     map.on('click', (e: L.LeafletMouseEvent) => {
-      onChangeRef.current({ lat: e.latlng.lat, lng: e.latlng.lng, label: `ปักหมุด ${e.latlng.lat.toFixed(5)}, ${e.latlng.lng.toFixed(5)}` })
+      onChangeRef.current({ lat: roundCoord(e.latlng.lat), lng: roundCoord(e.latlng.lng), label: `ปักหมุด ${e.latlng.lat.toFixed(5)}, ${e.latlng.lng.toFixed(5)}` })
     })
     mapRef.current = map
     // แก้ปัญหาขนาดแผนที่เมื่ออยู่ใน modal / layout ที่เพิ่ง render
@@ -143,7 +143,7 @@ export default function MapPicker({ value, onChange, searchable = true, gpsLabel
                     type="button"
                     className="flex w-full items-start gap-2 px-3 py-2 text-left text-sm hover:bg-paper"
                     onClick={() => {
-                      onChange({ lat: Number(r.lat), lng: Number(r.lon), label: r.display_name })
+                      onChange({ lat: roundCoord(Number(r.lat)), lng: roundCoord(Number(r.lon)), label: r.display_name })
                       setResults([])
                       setQuery('')
                     }}

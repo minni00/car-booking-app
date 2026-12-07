@@ -71,15 +71,38 @@ async function preparePdf(file: File): Promise<Blob> {
 }
 
 /**
- * การย่อรูป — เล็กที่สุดเท่าที่ยังอ่านเลขไมล์/ทะเบียน/รอยบนตัวรถได้ชัด
- * - ด้านยาวสูงสุด 1024px (เริ่มต้น) ย่อลงได้ถึง 720px ถ้ายังใหญ่เกินเป้า
+ * การย่อรูป — เล็กที่สุดเท่าที่ยังใช้งานได้จริง ตามชนิดรูป (UploadPurpose)
+ * - เริ่มที่ด้านยาว maxDim แล้วย่อลงทีละ 15% ได้ถึง minDim ถ้ายังใหญ่เกินเป้า
  * - ลองทั้ง WebP และ JPEG ทุกขั้นคุณภาพ แล้วเลือกไฟล์ที่เล็กกว่า (เบราว์เซอร์ที่ไม่รองรับ WebP ใช้ JPEG)
  * - ลดคุณภาพทีละขั้นจนขนาด ≤ เป้า ไม่ต่ำกว่าคุณภาพขั้นต่ำ
  * - การวาดใหม่ลง canvas ตัดข้อมูล EXIF (รวมพิกัด GPS ในรูป) ทิ้งด้วย
  */
-const FULL = { maxDim: 1024, minDim: 720, target: 120 * 1024, qualities: [0.72, 0.62, 0.52, 0.45] }
+type EncodeOpts = { maxDim: number; minDim: number; target: number; qualities: number[] }
+const Q = [0.72, 0.62, 0.52, 0.45]
+
+/** ชนิดรูปที่อัปโหลด — กำหนดขนาดหลังย่อให้พอดีกับการใช้งานจริงในแอป */
+export type UploadPurpose = 'odometer' | 'condition' | 'damage' | 'document' | 'car' | 'general'
+
+/**
+ * ขนาดหลังย่อตามการใช้งาน (เป้า = ขนาดไฟล์ที่พยายามไม่ให้เกิน)
+ * | ชนิด       | ใช้ที่                                  | ด้านยาว      | เป้า    | เหตุผล
+ * | odometer  | เลขไมล์ตอนเริ่ม/คืนรถ/เติมน้ำมัน          | 1024→800px | 90 KB  | ตัวเลขบนหน้าปัดใหญ่ ถ่ายระยะใกล้
+ * | condition | สภาพรถด้านหน้า/หลัง                    | 1024→800px | 110 KB | ดูภาพรวมตัวรถ
+ * | damage    | รอย/ปัญหา/รถเสีย (หลักฐาน)              | 1280→960px | 150 KB | ต้องเห็นรอยขีดข่วนเล็ก ๆ ชัด
+ * | document  | ใบเสร็จ สลิปน้ำมัน ใบสั่ง ใบเสร็จซ่อม     | 1600→1200px| 180 KB | ตัวหนังสือเล็กต้องอ่านออก
+ * | car       | รูปรถในหน้าเลือกรถ (แอดมินแนบ)          | 1280→960px | 140 KB | แสดงเต็มความกว้างจอ
+ * | general   | อื่น ๆ                                  | 1024→720px | 120 KB |
+ */
+const PROFILES: Record<UploadPurpose, EncodeOpts> = {
+  odometer: { maxDim: 1024, minDim: 800, target: 90 * 1024, qualities: Q },
+  condition: { maxDim: 1024, minDim: 800, target: 110 * 1024, qualities: Q },
+  damage: { maxDim: 1280, minDim: 960, target: 150 * 1024, qualities: Q },
+  document: { maxDim: 1600, minDim: 1200, target: 180 * 1024, qualities: [0.7, 0.6, 0.5] },
+  car: { maxDim: 1280, minDim: 960, target: 140 * 1024, qualities: Q },
+  general: { maxDim: 1024, minDim: 720, target: 120 * 1024, qualities: Q },
+}
 /** รูปเล็กสำหรับหน้ารายการ/ช่องตัวอย่าง (โหลดรูปเต็มเฉพาะตอนกดเปิดดู) */
-const THUMB = { maxDim: 400, minDim: 400, target: 24 * 1024, qualities: [0.6, 0.5] }
+const THUMB: EncodeOpts = { maxDim: 400, minDim: 400, target: 24 * 1024, qualities: [0.6, 0.5] }
 
 function readAsDataURL(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -105,7 +128,7 @@ async function outputTypes(): Promise<string[]> {
 }
 
 /** เข้ารหัสรูปให้เล็กที่สุดตามเงื่อนไข (ขนาดภาพ/เป้าขนาดไฟล์/ขั้นคุณภาพ) */
-async function encodeSmallest(bitmap: ImageBitmap, opts: typeof FULL): Promise<Blob | null> {
+async function encodeSmallest(bitmap: ImageBitmap, opts: EncodeOpts): Promise<Blob | null> {
   const types = await outputTypes()
   const canvas = document.createElement('canvas')
   const ctx = canvas.getContext('2d')
@@ -136,7 +159,7 @@ async function encodeSmallest(bitmap: ImageBitmap, opts: typeof FULL): Promise<B
   return best
 }
 
-async function compressImage(file: File): Promise<{ full: Blob; thumb: Blob | null }> {
+async function compressImage(file: File, profile: EncodeOpts): Promise<{ full: Blob; thumb: Blob | null }> {
   let bitmap: ImageBitmap
   try {
     bitmap = await createImageBitmap(file)
@@ -144,7 +167,7 @@ async function compressImage(file: File): Promise<{ full: Blob; thumb: Blob | nu
     throw new Error('เปิดไฟล์รูปนี้ไม่ได้ กรุณาถ่ายใหม่ หรือเลือกไฟล์ JPG/PNG')
   }
   try {
-    const full = (await encodeSmallest(bitmap, FULL)) ?? file
+    const full = (await encodeSmallest(bitmap, profile)) ?? file
     // รูปที่เล็กอยู่แล้ว (≤ ขนาดรูปเล็ก) ไม่ต้องมีรูปเล็กแยก
     const thumb = Math.max(bitmap.width, bitmap.height) > THUMB.maxDim ? await encodeSmallest(bitmap, THUMB) : null
     return { full, thumb: thumb && thumb.size < full.size ? thumb : null }
@@ -157,13 +180,14 @@ const EXT: Record<string, string> = { 'image/webp': 'webp', 'image/jpeg': 'jpg' 
 const renameExt = (name: string, type: string) => (EXT[type] ? `${name.replace(/\.[^.]+$/, '') || 'photo'}.${EXT[type]}` : name)
 
 export const fileService = {
-  async upload(file: File): Promise<Attachment> {
+  /** purpose = ชนิดรูป กำหนดขนาดหลังย่อ (ไม่มีผลกับ PDF — PDF ใช้เกณฑ์ ≤ 1 MB) */
+  async upload(file: File, purpose: UploadPurpose = 'general'): Promise<Attachment> {
     const isImage = file.type.startsWith('image/')
     const isPdf = file.type === 'application/pdf'
     if (!isImage && !isPdf) throw new Error('รองรับเฉพาะไฟล์รูปภาพหรือ PDF')
 
     // รูปทุกไฟล์ถูกย่อก่อนเก็บ/อัปโหลดเสมอ · PDF ย่อเฉพาะที่เกิน 1 MB
-    const { full, thumb } = isImage ? await compressImage(file) : { full: await preparePdf(file), thumb: null }
+    const { full, thumb } = isImage ? await compressImage(file, PROFILES[purpose]) : { full: await preparePdf(file), thumb: null }
     const name = isImage ? renameExt(file.name, full.type) : file.name
     const [url, thumbUrl] = await Promise.all([store(full, name), thumb ? store(thumb, `thumb-${renameExt(file.name, thumb.type)}`) : Promise.resolve(undefined)])
     return {

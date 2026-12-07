@@ -98,8 +98,12 @@ function Notice({ booking, className }: { booking: Booking; className?: string }
           </p>
           <p className="text-[12px] leading-relaxed text-muted">ระหว่างรอไม่ถูกตัดสิทธิ์ · รถคืนแล้ว เริ่มใช้รถภายใน {data.noShow} นาที</p>
           {driver?.email && (
-            <a href={`mailto:${driver.email}`} className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-2 text-[13px] font-semibold whitespace-nowrap text-brand ring-1 ring-brand/15 hover:bg-brand-soft">
-              <Mail className="size-3.5" strokeWidth={2.2} /> อีเมล <span>{driver.email}</span>
+            // กว้างไม่เกินกล่อง · อีเมลยาวขึ้นบรรทัดใหม่หน้า @ (แสดงครบ ไม่ล้นกล่อง) · จอแคบขยายไปใต้ไอคอน (ml-12 = ไอคอน 36px + ช่องไฟ 12px)
+            <a href={`mailto:${driver.email}`} className="mt-2 inline-flex max-w-full items-start max-[389px]:-ml-12 max-[389px]:max-w-[calc(100%+3rem)] gap-1.5 rounded-2xl bg-white px-3.5 py-2 text-[13px] leading-snug font-semibold text-brand ring-1 ring-brand/15 hover:bg-brand-soft">
+              <Mail className="mt-[2px] size-3.5 shrink-0" strokeWidth={2.2} />
+              <span className="min-w-0">
+                <span className="whitespace-nowrap">อีเมล</span> <span className="[overflow-wrap:anywhere]">{driver.email.split('@')[0]}<wbr />{driver.email.includes('@') && `@${driver.email.split('@').slice(1).join('@')}`}</span>
+              </span>
             </a>
           )}
         </div>
@@ -111,7 +115,8 @@ function Notice({ booking, className }: { booking: Booking; className?: string }
             เปลี่ยนเป็นรถคันอื่น
           </button>
         ) : (
-          <div className="mt-3 grid grid-cols-2 gap-2">
+          // จอแคบ (<390px): ปุ่มเรียงลงคนละแถว เต็มความกว้างกล่อง ไม่บีบข้อความ
+          <div className="mt-3 grid grid-cols-2 gap-2 max-[389px]:grid-cols-1">
             <Button size="sm" variant="secondary" onClick={wait}>
               รอรถคันนี้
             </Button>

@@ -34,7 +34,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   useEffect(() => {
-    void refresh()
+    // แอปมือถือ: กลับมาจากหน้าล็อกอิน Microsoft → ทำการล็อกอินให้เสร็จก่อนตรวจ session
+    void authService
+      .resumeEntraRedirect()
+      .catch(() => null)
+      .then(() => refresh())
     // ตรวจซ้ำเมื่อข้อมูลผู้ใช้/อุปกรณ์เปลี่ยน (เช่น ถูกสั่งออกจากระบบระยะไกล หรือถูกเปลี่ยนสิทธิ์)
     const unsub = subscribe((c) => {
       if (c === 'users' || c === 'devices') void refresh()

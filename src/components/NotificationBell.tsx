@@ -1,5 +1,5 @@
 import { Capacitor } from '@capacitor/core'
-import { AlarmClock, Bell, BellOff, BellRing, CalendarCheck, CalendarClock, CalendarX, CarFront, CircleCheck, Clock3, PencilLine, ShieldAlert, TriangleAlert, UserX, Wrench, type LucideIcon } from 'lucide-react'
+import { AlarmClock, Bell, BellOff, BellRing, CalendarCheck, CalendarClock, CalendarX, CarFront, CircleCheck, Clock3, PencilLine, Receipt, ShieldAlert, TriangleAlert, UserX, Wrench, type LucideIcon } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useAuth } from '../context/AuthContext'
 import { fmtDateTime } from '../lib/date'
@@ -29,6 +29,7 @@ const ICON: Record<EmailKind, LucideIcon> = {
   trip_reminder: CalendarClock,
   trip_alert: AlarmClock,
   car_returned: CircleCheck,
+  ticket_issued: Receipt,
   no_show: UserX,
   car_problem: TriangleAlert,
   issue_reported: TriangleAlert,
@@ -36,7 +37,7 @@ const ICON: Record<EmailKind, LucideIcon> = {
   maintenance_overdue: ShieldAlert,
 }
 /** เรื่องด่วน/ผิดปกติ — ไอคอนสีแดง */
-const URGENT = new Set<EmailKind>(['trip_alert', 'car_unavailable', 'no_show', 'car_problem', 'maintenance_overdue'])
+const URGENT = new Set<EmailKind>(['ticket_issued', 'trip_alert', 'car_unavailable', 'no_show', 'car_problem', 'maintenance_overdue'])
 const LIMIT = 20
 /** เก่ากว่าเวลานี้ = อ่านแล้วทั้งหมด (กด "อ่านทั้งหมด") */
 const seenKey = (userId: string) => `fleetgo.notif.seen.${userId}`
@@ -218,7 +219,7 @@ export function NotificationBell() {
   const me = user.email.toLowerCase()
   /** แอดมินได้รับในฐานะผู้ดูแล (ไม่ใช่รายการของตัวเอง) */
   const asAdmin = (m: EmailMessage) => isAdmin && (ADMIN_KINDS.has(m.kind) || !m.to.some((e) => e.toLowerCase() === me))
-  const hrefOf = (m: EmailMessage) => (MAINTENANCE_KINDS.has(m.kind) ? '/admin?tab=maintenance' : asAdmin(m) ? '/admin?tab=usage' : `/trip/${m.bookingId}`)
+  const hrefOf = (m: EmailMessage) => (MAINTENANCE_KINDS.has(m.kind) ? '/admin?tab=maintenance' : m.kind === 'ticket_issued' ? '/bookings?tab=tickets' : asAdmin(m) ? '/admin?tab=usage' : `/trip/${m.bookingId}`)
   const ownerOf = (m: EmailMessage) => {
     const name = asAdmin(m) ? data?.owners.get(m.bookingId) : undefined
     // รายละเอียดที่มีชื่ออยู่แล้ว ("โดย ...") ไม่ต้องใส่ซ้ำ

@@ -33,7 +33,7 @@ DataSource (src/services/dataSource.ts)           ← จุดสลับจ�
 1. ตั้ง `VITE_DATA_SOURCE=api` และ `VITE_API_BASE_URL` ใน `.env`
 2. API ต้องมี collection: `users`, `branches`, `devices`, `cars`, `bookings`, `tickets`, `maintenance`, `settings`, `notifications` (โครงสร้างตาม `src/types.ts`)
 3. Bearer token มาจาก Entra ID อัตโนมัติ เปลี่ยน scope ได้ที่ `API_SCOPES` ใน `src/services/authService.ts`
-4. ไฟล์แนบ: แอปอัปโหลดตรงขึ้น Azure Blob Storage ให้แล้ว — API ต้องมี `POST /files/upload-url` (body `{ name, type, size }`) คืน `{ uploadUrl, url }` โดย `uploadUrl` เป็น SAS สิทธิ์เขียนไฟล์เดียว อายุสั้น · เก็บใน container `uploads` ชื่อไฟล์สุ่ม · รูปย่ออัตโนมัติ (~120KB) · PDF เกิน 1 MB ย่ออัตโนมัติให้ ≤ 1 MB โดยยังอ่านชัด (~110–150 dpi สูงสุด 2 MB) · แอปอัปโหลด**ตอนกดบันทึกเท่านั้น** (รูปที่ถ่ายใหม่/ลบ/ไม่ได้บันทึก ไม่ถูกอัปโหลด)
+4. ไฟล์แนบ: แอปอัปโหลดตรงขึ้น Azure Blob Storage ให้แล้ว — API ต้องมี `POST /files/upload-url` (body `{ name, type, size }`) คืน `{ uploadUrl, url }` โดย `uploadUrl` เป็น SAS สิทธิ์เขียนไฟล์เดียว อายุสั้น · เก็บใน container `uploads` ชื่อไฟล์สุ่ม · รูปย่ออัตโนมัติตามชนิด (เลขไมล์ 90KB · สภาพรถ 110KB · รอย/ความเสียหาย 150KB · ใบเสร็จ/เอกสาร 180KB · รูปรถ 140KB + รูปเล็ก 24KB — ดู `PROFILES` ใน `src/services/fileService.ts`) · PDF เกิน 1 MB ย่ออัตโนมัติให้ ≤ 1 MB โดยยังอ่านชัด (~110–150 dpi สูงสุด 2 MB) · แอปอัปโหลด**ตอนกดบันทึกเท่านั้น** (รูปที่ถ่ายใหม่/ลบ/ไม่ได้บันทึก ไม่ถูกอัปโหลด)
 5. ควรย้าย business logic ที่สำคัญ (ตรวจคิวชน, จับคู่ใบสั่ง) ไปทำซ้ำฝั่ง server ด้วย · No-Show และเกินเวลาตรวจที่ `jobs/overdue-sweep.ts` ที่เดียวแล้ว (โหมด api แอปไม่ตรวจเอง)
 
 #### ตัวกรองที่ API ต้องรองรับ (ลดค่าใช้จ่าย — แอปไม่ดึงทั้งตาราง)
@@ -53,11 +53,23 @@ DataSource (src/services/dataSource.ts)           ← จุดสลับจ�
 | `/tickets?matchedDriverId=` (± `&status=notified`) | ใบสั่งของฉัน, หน้าแรก |
 | `/tickets?status=pending` | หน้าแรก/โปรไฟล์ของแอดมิน (ใบสั่งรอแจ้ง) |
 | `/notifications?recipient=&createdAfter=` | กระดิ่งแจ้งเตือน (ย้อนหลัง 30 วัน รีเฟรชทุก 2 นาทีตอนเปิดหน้าจอ) |
+| `/auditLogs?createdAfter=` | ประวัติการแก้ไข (ค่าเริ่มต้น 30 วัน — เลือก "ทั้งหมด" จึงโหลดทั้งตาราง) · `POST /auditLogs` เพิ่มอย่างเดียว ห้ามแก้/ลบ |
 | `POST /notifications` | แอปและ Scheduled Task เขียนแจ้งเตือน 1 แถวต่อผู้รับ |
 
 แจ้งเตือนใช้ในแอปอย่างเดียว (ไม่ส่งอีเมล) — ตาราง `notifications` ควรตั้ง TTL ลบอัตโนมัติ 90 วัน (Cosmos DB ตั้ง Default TTL ที่ container ได้ฟรี) และสร้าง index ที่ `recipient`, `createdAt`
 
 ให้สร้าง index ที่ `status`, `carId`, `bookedById`, `driverId`, `start`, `actualStart`, `end` · ตาราง tickets: `matchedDriverId`, `status` และเปิด gzip/brotli ที่ API
+
+#### ความปลอดภัยที่ API ต้องบังคับเอง (ตัวกรองในแอปไม่ใช่การป้องกัน)
+
+แอปกรองข้อมูลซ้ำในเครื่องเพื่อความถูกต้องของหน้าจอเท่านั้น — ใครมี token ก็เรียก API ตรงได้ เซิร์ฟเวอร์จึงต้องตรวจเองทุกคำขอ:
+
+1. ตรวจ Entra token ทุกคำขอ (issuer = tenant บริษัท, audience = API) แล้วหาผู้ใช้จาก `oid`/อีเมลใน token — ห้ามเชื่อ `userId` ที่แอปส่งมา
+2. สิทธิ์ตามบทบาท: พนักงานแก้ได้เฉพาะการจองที่ตัวเองจองหรือเป็นผู้ขับ · ตาราง users / cars / branches / settings / tickets / maintenance เขียนได้เฉพาะแอดมิน · เปลี่ยนสิทธิ์ผู้ใช้เฉพาะผู้ดูแล
+3. `/notifications` อ่านได้เฉพาะแถวที่ `recipient` = อีเมลใน token · `/auditLogs` อ่านได้เฉพาะแอดมิน และให้เซิร์ฟเวอร์ใส่ผู้ทำ/เวลาเอง
+4. `/bookings` ที่ไม่ระบุตัวกรอง (ทั้งตาราง) และ `?startAfter=` (รายงาน) ให้เฉพาะแอดมิน
+5. `/files/upload-url`: รับเฉพาะ `image/webp`, `image/jpeg`, `application/pdf` ขนาด ≤ 2 MB · SAS เขียนไฟล์เดียว อายุ 5 นาที · ตั้งชื่อไฟล์สุ่มฝั่งเซิร์ฟเวอร์ — กันคนใช้พื้นที่ Blob ของบริษัทเก็บไฟล์อื่น
+6. จำกัดจำนวนคำขอต่อผู้ใช้ (เช่น 120 ครั้ง/นาที) — กันบั๊กหรือสคริปต์ยิงถี่จนบิลพุ่ง
 
 #### แนวทางคุมค่าใช้จ่าย Azure
 
@@ -72,26 +84,82 @@ DataSource (src/services/dataSource.ts)           ← จุดสลับจ�
   - ลิงก์รูป (`url`) ต้องคงที่ ห้ามสร้าง SAS ใหม่ทุกครั้งที่อ่าน — แอปตั้ง `Cache-Control: max-age=1 ปี` ให้รูปตอนอัปโหลด เครื่องผู้ใช้จึงเปิดซ้ำได้โดยไม่โหลดใหม่
   - Blob CORS: อนุญาต `PUT` จากโดเมนเว็บ และ header `x-ms-blob-type`, `x-ms-blob-cache-control`, `content-type`
 
-### Deploy บน Azure Static Web Apps
+## ใช้งานจริง: ลิงก์เว็บ · Android · iOS
 
-`public/staticwebapp.config.json` ตั้งค่า SPA fallback ให้แล้ว (รองรับ deep link เช่น `/admin`)
+โค้ดใน `src/` ชุดเดียวใช้ได้ทุกช่องทาง ทุกช่องทางเชื่อมเซิร์ฟเวอร์และฐานข้อมูลเดียวกัน จองจาก iPhone แล้วแอดมินที่ใช้ Android หรือเว็บก็เห็นทันที
 
-## แอปมือถือ Android + iOS (Capacitor)
+```
+ เว็บ / PWA ─┐
+ แอป Android ─┼─→ ลิงก์เว็บ (Azure Static Web Apps) ─→ API ─→ ฐานข้อมูล + Blob Storage
+ แอป iOS     ─┘
+```
 
-โค้ดใน `src/` ชุดเดียวใช้ได้ทั้งเว็บ Android และ iOS ส่วน `android/` กับ `ios/` เป็นแค่โปรเจกต์ห่อแอป ค่าตั้งที่ใช้ร่วมกันอยู่ใน `capacitor.config.ts`
+`android/` กับ `ios/` เป็นแค่โปรเจกต์ห่อแอป (Capacitor) ค่าตั้งที่ใช้ร่วมกันอยู่ใน `capacitor.config.ts`
 
-ต้องใส่ `VITE_WEB_URL=https://...` ใน `.env.production` ก่อน แอปทุกเครื่องจะได้โหลดเว็บและใช้ข้อมูลจากเซิร์ฟเวอร์เดียวกัน ถ้ายังไม่ใส่ แอปจะเป็นโหมดทดสอบที่เก็บข้อมูลแยกในแต่ละเครื่อง
+### ขั้นที่ 1 · Deploy เว็บบน Azure (ได้ลิงก์เว็บ)
 
-| | Android | iOS |
-| --- | --- | --- |
-| อัปเดตไฟล์เว็บเข้าแอป | `npm run android:sync` | `npm run ios:sync` |
-| เปิดใน IDE เพื่อ build | `npm run android:open` (Android Studio, ใช้บน Windows ได้) | `npm run ios:open` (Xcode, **ต้องใช้ Mac**) |
-| สิทธิ์ GPS / กล้อง | `android/app/src/main/AndroidManifest.xml` | `ios/App/App/Info.plist` |
-| แจกแอป | .apk ที่ `/downloads/FleetGo.apk` หรือ Play Store | TestFlight / App Store / Apple Business Manager (ต้องมี Apple Developer) |
+1. สร้าง Azure Static Web Apps แล้ว deploy โฟลเดอร์ `dist` (`npm run build`) — `public/staticwebapp.config.json` ตั้ง SPA fallback (deep link เช่น `/admin`, `/trip/xxx`), cache และชนิดไฟล์ `.apk` ไว้แล้ว
+2. จะได้ลิงก์ เช่น `https://<ชื่อ>.azurestaticapps.net` หรือผูกโดเมนบริษัทก็ได้
+3. ทำ API + ฐานข้อมูลตามหัวข้อ "สลับไปใช้ REST API + Azure" แล้วตั้ง `VITE_DATA_SOURCE=api` — ถ้ายังเป็น `mock` ข้อมูลจะอยู่ในแต่ละเครื่อง ไม่ซิงก์กัน
 
-ขั้นตอน iOS บน Mac: `npm ci`, `npm run ios:open`, เลือก Team ที่ Signing & Capabilities, ใส่ไอคอน 1024×1024 ที่ `App/Assets.xcassets/AppIcon`, แล้วเลือก Product → Archive
+### ขั้นที่ 2 · ตั้งค่าลิงก์เว็บและล็อกอิน Microsoft
 
-บน iPhone ที่เปิดผ่าน Safari ระบบจะซ่อนปุ่มดาวน์โหลด .apk และแสดงวิธีเพิ่มลงหน้าจอโฮม (PWA) แทน
+1. สร้างไฟล์ `.env.production` แล้วใส่ `VITE_WEB_URL=https://<ลิงก์เว็บ>` และค่าอื่นจาก `.env.example`
+2. Entra admin center → App registrations → Authentication → แพลตฟอร์ม **Single-page application** เพิ่ม Redirect URI = ลิงก์เว็บ (และ `http://localhost:5173` ไว้พัฒนา)
+3. แอป Android / iOS ใช้ลิงก์เว็บเดียวกัน **ไม่ต้องเพิ่ม Redirect URI แยก**
+
+| ช่องทาง | วิธีล็อกอิน Microsoft |
+| --- | --- |
+| เว็บ / PWA | หน้าต่าง popup |
+| แอป Android / iOS | เปิดหน้า Microsoft ในแอปแล้วกลับมา (redirect) — โดเมนที่อนุญาตอยู่ใน `allowNavigation` ของ `capacitor.config.ts` ถ้าบริษัทใช้ ADFS หรือระบบยืนยันตัวตนอื่นร่วมด้วย ให้เพิ่มโดเมนนั้น |
+
+ล็อกอินค้างไว้ได้แม้ปิดแอป (MSAL เก็บใน localStorage) · แอปโหมดทดสอบ (ไม่มีลิงก์เว็บ) ให้ใช้ปุ่มทดลองในหน้า Login แทน
+
+### ขั้นที่ 3 · แอป Android
+
+```bash
+npm run android:sync   # build เว็บ + คัดลอกเข้าแอป
+npm run android:open   # เปิด Android Studio
+```
+
+- build ไฟล์ทดสอบจาก command line: `cd android && ./gradlew assembleDebug` → `android/app/build/outputs/apk/debug/app-debug.apk` แล้วคัดลอกไปที่ `public/downloads/FleetGo.apk` (ปุ่มดาวน์โหลดในหน้าโปรไฟล์)
+- เครื่องที่ชื่อผู้ใช้ Windows มีภาษาไทย: ตั้ง `GRADLE_USER_HOME=C:\gradle-home` และ `JAVA_HOME` เป็น JDK ของ Android Studio (`C:\Program Files\Android\Android Studio\jbr`) ก่อนรัน — Java 21 ที่ปลั๊กอินต้องใช้ Gradle ดาวน์โหลดเองอัตโนมัติ (`android/settings.gradle`)
+- ใช้ในบริษัท: แจก .apk จากเว็บ (ผู้ใช้ต้องอนุญาต "ติดตั้งจากแหล่งที่ไม่รู้จัก") หรือ Managed Google Play / Intune
+- Play Store: build แบบ Signed Bundle (.aab) ใน Android Studio · ค่าสมัคร $25 ครั้งเดียว · **เก็บไฟล์ keystore ให้ดี** หายแล้วอัปเดตแอปเดิมไม่ได้
+
+### ขั้นที่ 4 · แอป iOS
+
+**ต้องมี:** Apple Developer Program ($99/ปี — สมัครแบบองค์กรใช้เลข D-U-N-S ของบริษัท ใช้เวลาตรวจสอบ 1–2 สัปดาห์) และเครื่อง Mac ที่มี Xcode (หรือบริการ build บน cloud เช่น Codemagic, Xcode Cloud, GitHub Actions macOS)
+
+```bash
+npm ci
+npm run ios:open       # build เว็บ + คัดลอกเข้าแอป + เปิด Xcode
+```
+
+1. Xcode → Signing & Capabilities → เลือก Team ของบริษัท
+2. ใส่ไอคอน 1024×1024 ที่ `App/Assets.xcassets/AppIcon` (ตอนนี้ยังเป็นไอคอนเริ่มต้นของ Capacitor)
+3. Product → Archive → Distribute App → App Store Connect
+4. ที่ App Store Connect กรอกชื่อ รูปหน้าจอ ลิงก์นโยบายความเป็นส่วนตัว (หน้า PDPA `/privacy`) และ Privacy Labels
+5. ทดสอบผ่าน **TestFlight** ก่อน แล้วขอแจกแบบ **Unlisted App** (ค้นหาใน App Store ไม่เจอ ต้องมีลิงก์) หรือ Custom App ผ่าน Apple Business Manager
+
+ข้อควรรู้ก่อนส่งตรวจ: ต้องตั้งลิงก์เว็บจริงก่อน build · เตรียมบัญชีทดสอบให้ผู้ตรวจของ Apple ล็อกอินได้ · แอปที่ห่อเว็บมีโอกาสถูกปฏิเสธตามกฎข้อ 4.2 การแจกแบบ Unlisted / Custom App ผ่านง่ายกว่า
+
+สิทธิ์ที่ขอ (GPS / กล้อง / รูปภาพ) และข้อความอธิบายอยู่ใน `ios/App/App/Info.plist` · Android อยู่ใน `android/app/src/main/AndroidManifest.xml`
+
+### iPhone ที่ยังไม่มีแอป: เพิ่มลงหน้าจอโฮม (PWA)
+
+เปิดลิงก์เว็บใน Safari → แชร์ → เพิ่มไปยังหน้าจอโฮม — ได้ไอคอนแบบแอป ใช้กล้องและ GPS ได้ ไม่ต้องสมัคร Apple Developer (แจ้งเตือนเด้งได้จำกัดกว่าแอปจริง) · บน iPhone หน้าโปรไฟล์จะแสดงวิธีนี้แทนปุ่มดาวน์โหลด .apk
+
+### หลังเปิดใช้งาน: อะไรต้อง build ใหม่
+
+| แก้อะไร | ต้องทำ |
+| --- | --- |
+| หน้าจอ / logic ใน `src/` | deploy เว็บอย่างเดียว — ทุกช่องทางได้เวอร์ชันใหม่ทันที |
+| ลิงก์เว็บ, ไอคอน, ชื่อแอป, สิทธิ์, ปลั๊กอิน Capacitor | build แอป Android / iOS ใหม่ (iOS ต้องส่ง Apple ตรวจอีกครั้ง) |
+
+### ก่อนส่งขึ้น Store ครั้งแรก
+
+รหัสแอป (`appId` ใน `capacitor.config.ts`, `applicationId` ใน `android/app/build.gradle`, Bundle Identifier ใน Xcode) ตอนนี้เป็นค่าตัวอย่าง `com.company.fleetgo` — ควรเปลี่ยนเป็นชื่อตามโดเมนบริษัทก่อน ส่งขึ้น Store แล้วเปลี่ยนไม่ได้
 
 ## โครงสร้างโฟลเดอร์
 

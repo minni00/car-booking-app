@@ -6,6 +6,8 @@ import { useAuth, useCurrentUser } from '../../context/AuthContext'
 import { fmtDateTime, toDateKey } from '../../lib/date'
 import { downloadCSV } from '../../lib/download'
 import { initials } from '../../lib/format'
+import { licenseState } from '../../lib/license'
+import { fmtDate } from '../../lib/date'
 import { useQuery } from '../../lib/useQuery'
 import { ROLE_LABEL } from '../../services/roles'
 import { userService, type UserInput } from '../../services/userService'
@@ -31,7 +33,7 @@ export function UsersTab() {
   const visible = isSystemAdmin ? data : data.filter((u) => u.role !== 'system_admin')
   const users = visible.filter((u) => !term || `${u.name} ${u.email} ${u.department}`.toLowerCase().includes(term))
   const exportFilename = `fleetgo-users-${toDateKey()}.csv`
-  const exportHeaders = ['รหัสผู้ใช้', 'ชื่อ-นามสกุล', 'อีเมล', 'แผนก', 'โทรศัพท์', 'สิทธิ์', 'Entra ID', 'สร้างบัญชี', 'ล็อกอินล่าสุด']
+  const exportHeaders = ['รหัสผู้ใช้', 'ชื่อ-นามสกุล', 'อีเมล', 'แผนก', 'โทรศัพท์', 'สิทธิ์', 'เลขใบขับขี่', 'ใบขับขี่หมดอายุ', 'Entra ID', 'สร้างบัญชี', 'ล็อกอินล่าสุด']
   const exportRows = users.map((u) => [
     u.id,
     u.name,
@@ -39,6 +41,8 @@ export function UsersTab() {
     u.department,
     u.phone,
     ROLE_LABEL[u.role],
+    u.licenseNo ?? '',
+    u.licenseExpiry ? fmtDate(u.licenseExpiry) : '',
     u.entraOid ?? '',
     fmtDateTime(u.createdAt),
     u.lastLoginAt ? fmtDateTime(u.lastLoginAt) : '',
@@ -61,7 +65,7 @@ export function UsersTab() {
       <div className="mb-3 flex items-center gap-2 md:mb-4">
         <div className="relative min-w-0 flex-1 sm:max-w-80">
           <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" />
-          <Input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหาชื่อ อีเมล แผนก" aria-label="ค้นหารายชื่อ" className="pl-9" />
+          <Input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหาชื่อ อีเมล แผนก" aria-label="ค้นหารายชื่อ" className="pl-9 max-[359px]:pr-2" />
         </div>
         <div className="ml-auto flex shrink-0 gap-2">
           <ExportButton onClick={() => setExportOpen(true)} disabled={!users.length} />
@@ -76,7 +80,7 @@ export function UsersTab() {
       </p>
 
       <Table
-        head={['ชื่อ', 'อีเมล', 'แผนก', 'โทรศัพท์', 'สิทธิ์ (กดสลับได้ทันที)', 'ล็อกอินล่าสุด', '']}
+        head={['ชื่อ / อีเมล', 'แผนก / โทรศัพท์', 'สิทธิ์ (กดสลับได้ทันที)', 'ล็อกอินล่าสุด', '']}
         empty={!users.length}
         mobile={users.map((u) => (
           <MobileCard key={u.id}>
@@ -87,6 +91,7 @@ export function UsersTab() {
                   {u.name}
                   {u.id === me.id && <Badge>คุณ</Badge>}
                   {u.entraOid && <Badge tone="blue">Entra</Badge>}
+                  <LicenseBadge user={u} />
                 </p>
                 <p className="truncate text-[13px] text-muted">{u.email}</p>
                 <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-[12.5px] text-muted">
@@ -112,14 +117,21 @@ export function UsersTab() {
             <Td>
               <div className="flex items-center gap-2.5">
                 <span className="grid size-8 shrink-0 place-items-center rounded-full bg-brand text-xs font-semibold text-white">{initials(u.name)}</span>
-                <span className="font-medium whitespace-nowrap">{u.name}</span>
-                {u.id === me.id && <Badge>คุณ</Badge>}
-                {u.entraOid && <Badge tone="blue">Entra</Badge>}
+                <div className="min-w-0">
+                  <p className="flex items-center gap-1.5">
+                    <span className="font-medium whitespace-nowrap">{u.name}</span>
+                    {u.id === me.id && <Badge>คุณ</Badge>}
+                    {u.entraOid && <Badge tone="blue">Entra</Badge>}
+                    <LicenseBadge user={u} />
+                  </p>
+                  <p className="truncate text-xs text-muted">{u.email}</p>
+                </div>
               </div>
             </Td>
-            <Td className="text-muted">{u.email}</Td>
-            <Td className="whitespace-nowrap">{u.department}</Td>
-            <Td className="whitespace-nowrap">{u.phone || '—'}</Td>
+            <Td className="whitespace-nowrap">
+              {u.department || '—'}
+              <span className="num block text-xs text-muted">{u.phone || '—'}</span>
+            </Td>
             <Td>
               {canEdit(u) ? (
                 <Segmented size="sm" value={u.role} onChange={(r) => void setRole(u, r)} options={roleOptions} />
@@ -154,6 +166,14 @@ const ROLE_CHOICES: Array<{ value: Role; label: string }> = [
   { value: 'user', label: 'พนักงาน' },
 ]
 
+/** ใบขับขี่หมดอายุ / ใกล้หมด (ปกติ/ไม่ระบุ = ไม่แสดง) */
+function LicenseBadge({ user }: { user: User }) {
+  const s = licenseState(user)
+  if (s.kind === 'expired') return <Badge tone="red" className="text-red-700">ใบขับขี่หมดอายุ</Badge>
+  if (s.kind === 'soon') return <Badge tone="amber" className="text-amber-800">ใบขับขี่ใกล้หมด</Badge>
+  return null
+}
+
 function RoleBadge({ role }: { role: Role }) {
   return <Badge tone={role === 'user' ? 'neutral' : 'blue'}>{ROLE_LABEL[role]}</Badge>
 }
@@ -161,7 +181,7 @@ function RoleBadge({ role }: { role: Role }) {
 function UserFormModal({ user, actorId, canSetSystemAdmin, onClose }: { user: User | null; actorId: string; canSetSystemAdmin: boolean; onClose: () => void }) {
   const toast = useToast()
   const [form, setForm] = useState<UserInput>(
-    user ? { name: user.name, email: user.email, department: user.department, phone: user.phone, role: user.role } : { name: '', email: '', department: '', phone: '', role: 'user' },
+    user ? { name: user.name, email: user.email, department: user.department, phone: user.phone, role: user.role, licenseNo: user.licenseNo ?? '', licenseExpiry: user.licenseExpiry ?? '' } : { name: '', email: '', department: '', phone: '', role: 'user', licenseNo: '', licenseExpiry: '' },
   )
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -200,6 +220,8 @@ function UserFormModal({ user, actorId, canSetSystemAdmin, onClose }: { user: Us
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="แผนก"><Input value={form.department} onChange={(e) => set('department', e.target.value)} /></Field>
           <Field label="โทรศัพท์"><Input value={form.phone} onChange={(e) => set('phone', e.target.value)} /></Field>
+          <Field label="เลขใบขับขี่" optional><Input value={form.licenseNo ?? ''} onChange={(e) => set('licenseNo', e.target.value)} maxLength={30} /></Field>
+          <Field label="ใบขับขี่หมดอายุ" optional><Input type="date" value={form.licenseExpiry ?? ''} onChange={(e) => set('licenseExpiry', e.target.value)} /></Field>
         </div>
         <Field label="สิทธิ์" hint={canSetSystemAdmin ? undefined : 'ตั้งเป็นผู้ดูแลได้เฉพาะผู้ดูแล'}>
           <Select value={form.role} onChange={(e) => set('role', e.target.value as Role)}>

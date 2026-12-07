@@ -37,7 +37,9 @@ export function AuditTab() {
   const [exportOpen, setExportOpen] = useState(false)
 
   const { data, loading } = useQuery(async () => {
-    const [logs, users] = await Promise.all([auditService.list(range === 'all' ? undefined : { createdAfter: addDays(new Date(), -Number(range)).toISOString() }), isSystemAdmin ? Promise.resolve([]) : userService.list()])
+    const [all, users] = await Promise.all([auditService.list(range === 'all' ? undefined : { createdAfter: addDays(new Date(), -Number(range)).toISOString() }), isSystemAdmin ? Promise.resolve([]) : userService.list()])
+    // ไม่แสดงการออกจากระบบ (รวมรายการเก่าที่บันทึกไว้แล้ว)
+    const logs = all.filter((r) => r.entity !== 'device' && r.action !== 'revoke')
     if (isSystemAdmin) return logs
     // แอดมิน: ซ่อนการแก้ไขบัญชีผู้ดูแล (บัญชีที่เป็นผู้ดูแลอยู่ หรือการตั้ง/ถอดสิทธิ์ผู้ดูแล)
     const sysIds = new Set(users.filter((u) => u.role === 'system_admin').map((u) => u.id))
@@ -75,12 +77,12 @@ export function AuditTab() {
   return (
     <div>
       {/* ค้นหา + ช่วงเวลา + ส่งออก ในแถวเดียว */}
-      <div className="flex items-center gap-2">
-        <span className="relative min-w-0 flex-1">
+      <div className="flex items-center gap-2 max-[359px]:flex-wrap">
+        <span className="relative min-w-0 flex-1 max-[359px]:basis-full xl:max-w-md xl:flex-none xl:basis-md">
           <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" />
           <Input type="search" value={q} onChange={(e) => { setQ(e.target.value); setLimit(PAGE) }} placeholder="ค้นหา" aria-label="ค้นหาประวัติ" className="pl-9" />
         </span>
-        <div className="w-[6.75rem] shrink-0 md:w-36">
+        <div className="w-32 shrink-0 max-[359px]:flex-1 md:w-36 xl:mr-auto">
           <Select value={range} onChange={(e) => { setRange(e.target.value as Range); setLimit(PAGE) }} aria-label="ช่วงเวลา">
             <option value="7">7 วัน</option>
             <option value="30">30 วัน</option>
@@ -93,9 +95,9 @@ export function AuditTab() {
         </Button>
       </div>
 
-      {/* ประเภท: ชิปเลื่อนแนวนอน */}
+      {/* ประเภท: ชิปขึ้นบรรทัดใหม่เมื่อเต็มความกว้าง ไม่ล้นจอ */}
       {chips.length > 0 && (
-        <div className="no-scrollbar -mx-4 mt-3 flex gap-2 overflow-x-auto px-4 md:mx-0 md:flex-wrap md:px-0" role="tablist" aria-label="ประเภท">
+        <div className="mt-3 flex flex-wrap gap-1.5 sm:gap-2" role="tablist" aria-label="ประเภท">
           <Chip active={entity === 'all'} onClick={() => { setEntity('all'); setLimit(PAGE) }} label="ทั้งหมด" count={searched.length} />
           {chips.map((k) => (
             <Chip key={k} active={entity === k} onClick={() => { setEntity(k); setLimit(PAGE) }} label={AUDIT_ENTITY_LABEL[k]} count={counts.get(k) ?? 0} />
@@ -107,8 +109,34 @@ export function AuditTab() {
         <p className="mt-6 rounded-2xl border border-dashed border-line px-5 py-10 text-center text-sm text-muted">{data.length ? 'ไม่พบรายการที่ค้นหา' : 'ยังไม่มีประวัติการแก้ไขในช่วงนี้'}</p>
       ) : (
         <div className="mt-5 space-y-5">
+          {/* คอม: ตาราง อ่านเรียงคอลัมน์ได้เร็ว */}
+          <div className="hidden overflow-hidden rounded-2xl border border-line bg-white xl:block">
+            <table className="w-full table-fixed text-left text-sm">
+              <colgroup>
+                <col className="w-[92px]" />
+                <col className="w-[150px]" />
+                <col className="w-[24%]" />
+                <col />
+                <col className="w-[190px]" />
+              </colgroup>
+              <thead className="bg-paper/70 text-xs text-muted">
+                <tr>
+                  {['เวลา', 'การกระทำ', 'รายการ', 'การเปลี่ยนแปลง', 'ผู้ทำ'].map((h) => <th key={h} className="px-4 py-3 font-medium whitespace-nowrap">{h}</th>)}
+                </tr>
+              </thead>
+              {groups.map(([day, items]) => (
+                <tbody key={day} className="divide-y divide-line border-t border-line [&>tr:not(:first-child)]:transition-colors [&>tr:not(:first-child):hover]:bg-paper">
+                  <tr>
+                    <th colSpan={5} scope="colgroup" className="bg-paper/40 px-4 py-2 text-[12.5px] font-medium text-muted">{dayLabel(day, items[0].createdAt)}</th>
+                  </tr>
+                  {items.map((r) => <AuditTableRow key={r.id} log={r} />)}
+                </tbody>
+              ))}
+            </table>
+          </div>
+
           {groups.map(([day, items]) => (
-            <section key={day}>
+            <section key={day} className="xl:hidden">
               <h3 className="mb-2 px-1 text-[12.5px] font-medium text-muted">{dayLabel(day, items[0].createdAt)}</h3>
               <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-white">
                 {items.map((r) => <AuditRow key={r.id} log={r} />)}
@@ -131,21 +159,72 @@ export function AuditTab() {
 
 function Chip({ active, onClick, label, count }: { active: boolean; onClick: () => void; label: string; count: number }) {
   return (
-    <button type="button" role="tab" aria-selected={active} onClick={onClick} className={cn('flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-[13px] whitespace-nowrap transition-colors', active ? 'border-brand bg-brand text-white' : 'border-line bg-white text-ink active:bg-paper md:hover:border-ink/30')}>
+    <button type="button" role="tab" aria-selected={active} onClick={onClick} className={cn('flex h-8 items-center gap-1 rounded-full border px-2.5 text-[12.5px] whitespace-nowrap transition-colors sm:h-9 sm:gap-1.5 sm:px-3.5 sm:text-[13px]', active ? 'border-brand bg-brand text-white' : 'border-line bg-white text-ink active:bg-paper md:hover:border-ink/30')}>
       {label}
-      <span className={cn('num text-[12px]', active ? 'text-white/75' : 'text-muted')}>{count}</span>
+      <span className={cn('num text-[11.5px] sm:text-[12px]', active ? 'text-white/75' : 'text-muted')}>{count}</span>
     </button>
+  )
+}
+
+/** เพิ่ม/ลบ/สั่งออก: ชื่อรายการพอ ไม่ต้องไล่ทุกช่อง */
+const changesOf = (r: AuditLog) => (r.action === 'create' || r.action === 'delete' || r.action === 'revoke' ? [] : r.changes)
+const verbOf = (r: AuditLog) => AUDIT_ACTION_LABEL[r.action] + (r.action === 'create' || r.action === 'update' || r.action === 'delete' ? AUDIT_ENTITY_LABEL[r.entity] : '')
+
+function ChangeList({ changes, className }: { changes: AuditLog['changes']; className?: string }) {
+  return (
+    <ul className={cn('space-y-0.5 text-[13px] leading-snug', className)}>
+      {changes.map((c) => (
+        <li key={c.field} className="break-words">
+          <span className="text-muted">{c.label}</span>{' '}
+          <span className="text-muted line-through decoration-ink/25">{c.from}</span>
+          <span className="mx-1 text-muted">→</span>
+          <span className="font-medium">{c.to}</span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** แถวตาราง (คอม) */
+function AuditTableRow({ log: r }: { log: AuditLog }) {
+  const [open, setOpen] = useState(false)
+  const all = changesOf(r)
+  const shown = open ? all : all.slice(0, 3)
+  const more = all.length - 3
+  return (
+    <tr className="align-top">
+      <td className="num px-4 py-3 whitespace-nowrap text-muted">{fmtTime(r.createdAt)}</td>
+      <td className="px-4 py-3">
+        <span className="flex items-center gap-2">
+          <span className={cn('size-2 shrink-0 rounded-full', ACTION_DOT[r.action])} aria-hidden />
+          <span className="truncate">{verbOf(r)}</span>
+        </span>
+      </td>
+      <td className="px-4 py-3 font-semibold break-words">{r.label}</td>
+      <td className="px-4 py-3">
+        {shown.length > 0 ? <ChangeList changes={shown} /> : !r.note && <span className="text-muted">—</span>}
+        {more > 0 && (
+          <button type="button" onClick={() => setOpen(!open)} className="mt-1 -ml-1 rounded px-1 py-0.5 text-[12.5px] font-medium text-brand hover:underline">
+            {open ? 'ย่อ' : `+ อีก ${more} ช่อง`}
+          </button>
+        )}
+        {r.note && <p className={cn('text-[13px] break-words text-ink/80', shown.length > 0 && 'mt-1')}>“{r.note}”</p>}
+      </td>
+      <td className="px-4 py-3">
+        <p className="truncate">{r.actorName}</p>
+        {r.actorRole && <p className="truncate text-xs text-muted">{ROLE_LABEL[r.actorRole]}</p>}
+      </td>
+    </tr>
   )
 }
 
 /** 1 รายการ: ทำอะไรกับอะไร (หัวเรื่อง) → ค่าที่เปลี่ยน → ใคร · เวลา */
 function AuditRow({ log: r }: { log: AuditLog }) {
   const [open, setOpen] = useState(false)
-  // เพิ่ม/ลบ/สั่งออก: ชื่อรายการพอ ไม่ต้องไล่ทุกช่อง
-  const all = r.action === 'create' || r.action === 'delete' || r.action === 'revoke' ? [] : r.changes
+  const all = changesOf(r)
   const changes = open ? all : all.slice(0, CHANGES_SHOWN)
   const more = all.length - CHANGES_SHOWN
-  const verb = AUDIT_ACTION_LABEL[r.action] + (r.action === 'create' || r.action === 'update' || r.action === 'delete' ? AUDIT_ENTITY_LABEL[r.entity] : '')
+  const verb = verbOf(r)
 
   return (
     <li className="flex gap-3 px-4 py-3.5 md:px-5">
@@ -154,18 +233,7 @@ function AuditRow({ log: r }: { log: AuditLog }) {
         <p className="text-[14.5px] leading-snug break-words">
           <span className="text-muted">{verb}</span> <span className="font-semibold">{r.label}</span>
         </p>
-        {changes.length > 0 && (
-          <ul className="mt-1.5 space-y-0.5 text-[13px] leading-snug">
-            {changes.map((c) => (
-              <li key={c.field} className="break-words">
-                <span className="text-muted">{c.label}</span>{' '}
-                <span className="text-muted line-through decoration-ink/25">{c.from}</span>
-                <span className="mx-1 text-muted">→</span>
-                <span className="font-medium">{c.to}</span>
-              </li>
-            ))}
-          </ul>
-        )}
+        {changes.length > 0 && <ChangeList changes={changes} className="mt-1.5" />}
         {more > 0 && (
           <button type="button" onClick={() => setOpen(!open)} className="mt-1 -ml-1 rounded px-1 py-0.5 text-[12.5px] font-medium text-brand">
             {open ? 'ย่อ' : `+ อีก ${more} ช่อง`}

@@ -35,12 +35,15 @@ const SIZE: Record<Size, string> = {
   lg: 'h-12 px-5 text-[15px] rounded-lg gap-2',
 }
 
+const BLOCK_MIN_H: Record<Size, string> = { sm: 'min-h-8 py-1', md: 'min-h-11 py-1.5', lg: 'min-h-12 py-1.5' }
+
+// ปุ่มเต็มความกว้าง: ข้อความยาว/ตัวอักษรใหญ่ตามตั้งค่าเครื่อง → ขึ้นบรรทัดใหม่ได้ (สูงขั้นต่ำเท่าเดิม) แทนการดันหน้าล้นจอ
 const buttonClass = (variant: Variant, size: Size, block?: boolean, className?: string) =>
   cn(
-    'inline-flex items-center justify-center font-medium whitespace-nowrap transition-[background-color,box-shadow,color] duration-150 disabled:opacity-40 disabled:pointer-events-none select-none',
+    'inline-flex items-center justify-center font-medium transition-[background-color,box-shadow,color] duration-150 disabled:opacity-40 disabled:pointer-events-none select-none',
+    block ? 'w-full text-center leading-tight' : 'whitespace-nowrap',
     VARIANT[variant],
-    SIZE[size],
-    block && 'w-full',
+    block ? SIZE[size].replace(/\bh-\d+\b/, BLOCK_MIN_H[size]) : SIZE[size],
     className,
   )
 
@@ -174,7 +177,7 @@ export function Segmented<T extends string | number>({ value, onChange, options,
             onClick={() => onChange(o.value)}
             className={cn(
               'flex-1 rounded-md font-medium whitespace-nowrap transition-colors',
-              size === 'sm' ? 'px-3 py-2 text-xs md:px-2.5 md:py-1' : 'px-3.5 py-[7px] text-[13px]',
+              size === 'sm' ? 'px-3 py-2 text-xs md:px-2.5 md:py-1' : 'px-3.5 py-[7px] text-[13px] max-[359px]:px-2',
               active ? 'bg-white text-brand shadow-[0_1px_2px_rgba(11,31,58,0.06),0_0_0_1px_var(--color-line)]' : 'text-muted hover:text-ink',
             )}
           >

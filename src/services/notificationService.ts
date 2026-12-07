@@ -1,6 +1,7 @@
 import { config } from '../config'
 import { daysUntil, fmtDate, fmtDateShort, fmtTime, parseDateKey } from '../lib/date'
-import type { Booking, Car, EmailKind, EmailMessage, RoadIssue, TripIssue, User } from '../types'
+import { fmtBaht } from '../lib/format'
+import type { Booking, Car, EmailKind, EmailMessage, RoadIssue, Ticket, TripIssue, User } from '../types'
 import { db, getAuthToken, newId } from './dataSource'
 import { maintenanceService } from './maintenanceService'
 import { isStaffRole } from './roles'
@@ -296,14 +297,36 @@ export const notificationService = {
     return deliver({ kind, bookingId: b.id, to: to.length ? to : cc, cc: to.length ? cc : [], subject: c.subject, html, text })
   },
 
+  /** แอดมินบันทึกใบสั่งจราจร → แจ้งผู้ขับที่ระบบจับคู่ได้จากเวลาเกิดเหตุ */
+  async ticketIssued(t: Ticket): Promise<Sent | null> {
+    if (!t.matchedDriverId || !t.matchedBookingId) return null
+    const [driver, car] = await Promise.all([db.get('users', t.matchedDriverId), db.get('cars', t.carId)])
+    if (!driver?.email) return null
+    const when = `${fmtDateShort(t.occurredAt)} · ${fmtTime(t.occurredAt)} น.`
+    const { html, text } = render({
+      heading: 'มีใบสั่งจราจรระหว่างที่คุณใช้รถ',
+      intro: `${t.violation || 'ใบสั่งจราจร'} · ค่าปรับ ${fmtBaht(t.amount)}`,
+      rows: [
+        ['รถ', carLabel(car)],
+        ['วันเวลา', when],
+        ['สถานที่', t.location || '-'],
+        ['ข้อหา', t.violation || '-'],
+        ['ค่าปรับ', fmtBaht(t.amount)],
+      ],
+      note: 'ดูรายละเอียดและหลักฐานได้ที่หน้า "การจอง" → แท็บใบสั่ง',
+      bookingId: t.matchedBookingId,
+    })
+    return deliver({ kind: 'ticket_issued', bookingId: t.matchedBookingId, to: [driver.email], cc: [], subject: `[FleetGo MCS] ใบสั่งจราจร · ${car?.plate ?? ''} · ${when}`, html, text })
+  },
+
   /** แอดมินเปลี่ยนรถให้การจอง → แจ้งผู้จอง/ผู้ขับขี่ */
   async carChanged(b: Booking, previousCarId: string, changedById?: string): Promise<Sent | null> {
-    const [{ car, booker, driver }, prev] = await Promise.all([context(b), db.get('cars', previousCarId)])
+    const [{ car, booker, driver }, prev, actor] = await Promise.all([context(b), db.get('cars', previousCarId), changedById ? db.get('users', changedById) : undefined])
     const r = others([booker, driver], changedById)
     if (!r) return null
     const { html, text } = render({
       heading: 'เปลี่ยนรถสำหรับการจองของคุณ',
-      intro: `มีการเปลี่ยนรถสำหรับการจองของคุณ เวลาจองเดิมไม่เปลี่ยน`,
+      intro: actor ? `${isStaffRole(actor.role) ? 'แอดมิน ' : ''}${actor.name} เปลี่ยนรถสำหรับการจองของคุณ` : 'มีการเปลี่ยนรถสำหรับการจองของคุณ',
       rows: [
         ['เลขที่จอง', b.id.toUpperCase()],
         ['รถคันเดิม', carLabel(prev)],
@@ -315,7 +338,7 @@ export const notificationService = {
       note: 'เวลาจองเดิมไม่เปลี่ยน กรุณารับรถคันใหม่ตามจุดจอดด้านบน',
       bookingId: b.id,
     })
-    return deliver({ kind: 'car_changed', bookingId: b.id, ...r, subject: `[FleetGo MCS] เปลี่ยนรถเป็น ${car?.plate ?? ''} · ${range(b)}`, html, text })
+    return deliver({ kind: 'car_changed', bookingId: b.id, ...r, subject: `[FleetGo MCS] เปลี่ยนรถเป็น ${car?.plate ?? ''} · ${range(b)}${actor ? ` โดย ${actor.name}` : ''}`, html, text })
   },
 
   /**
@@ -325,7 +348,8 @@ export const notificationService = {
    * คืนค่าจำนวนเรื่องที่แจ้งใหม่
    */
   async maintenanceSweep(): Promise<number> {
-    const [cars, settings, admins] = await Promise.all([db.list('cars'), settingsService.get(), adminEmails()])
+    const [all, settings, admins] = await Promise.all([db.list('cars'), settingsService.get(), adminEmails()])
+    const cars = all.filter((c) => !c.removedAt)
     if (!admins.length) return 0
     const carOf = new Map(cars.map((c) => [c.id, c]))
     let sent = 0

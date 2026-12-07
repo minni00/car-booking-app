@@ -2,6 +2,7 @@ import { daysUntil } from '../lib/date'
 import type { Car, MaintenanceRecord, MaintenanceType, Settings } from '../types'
 import { auditService } from './auditService'
 import { db, newId } from './dataSource'
+import { requireStaff } from './guard'
 
 export type MaintenanceInput = Omit<MaintenanceRecord, 'id' | 'createdAt'>
 
@@ -51,6 +52,7 @@ export const maintenanceService = {
   },
 
   async create(input: MaintenanceInput): Promise<MaintenanceRecord> {
+    await requireStaff()
     validate(input)
     const rec = await db.create('maintenance', { ...input, id: newId('mt'), createdAt: new Date().toISOString() })
     await auditService.record('maintenance', 'create', { id: rec.id, after: rec })
@@ -59,6 +61,7 @@ export const maintenanceService = {
   },
 
   async update(id: string, input: MaintenanceInput): Promise<MaintenanceRecord> {
+    await requireStaff()
     validate(input)
     const before = await db.get('maintenance', id)
     const rec = await db.update('maintenance', id, input)
@@ -69,6 +72,7 @@ export const maintenanceService = {
 
   /** ลบรายการซ่อม (ไม่ย้อนค่าเลขไมล์เช็กระยะ/วันหมดอายุที่บันทึกในรถไปแล้ว) */
   async remove(id: string): Promise<void> {
+    await requireStaff()
     const before = await db.get('maintenance', id)
     await db.remove('maintenance', id)
     await auditService.record('maintenance', 'delete', { id, before })

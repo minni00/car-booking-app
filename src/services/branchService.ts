@@ -2,6 +2,7 @@ import type { Branch, Car } from '../types'
 import { provinceCode } from '../lib/provinces'
 import { auditService } from './auditService'
 import { db, newId } from './dataSource'
+import { requireStaff } from './guard'
 
 export type BranchInput = Omit<Branch, 'id' | 'createdAt'>
 
@@ -48,6 +49,7 @@ export const branchService = {
   },
 
   async create(raw: BranchInput): Promise<Branch> {
+    await requireStaff()
     const input = await withCode(raw)
     await validate(input)
     const branch = await db.create('branches', { ...clean(input), id: newId('br'), createdAt: new Date().toISOString() })
@@ -56,6 +58,7 @@ export const branchService = {
   },
 
   async update(id: string, raw: BranchInput): Promise<Branch> {
+    await requireStaff()
     const input = await withCode(raw, id)
     await validate(input, id)
     const before = await db.get('branches', id)
@@ -66,8 +69,9 @@ export const branchService = {
 
   /** ลบสาขา — ไม่ให้ลบถ้ายังมีรถสังกัดอยู่ */
   async remove(id: string): Promise<void> {
+    await requireStaff()
     const cars = await db.list('cars')
-    const n = cars.filter((c) => c.branchId === id).length
+    const n = cars.filter((c) => c.branchId === id && !c.removedAt).length
     if (n) throw new Error(`ลบไม่ได้: ยังมีรถสังกัดสาขานี้ ${n} คัน กรุณาย้ายรถไปสาขาอื่นก่อน`)
     const before = await db.get('branches', id)
     await db.remove('branches', id)

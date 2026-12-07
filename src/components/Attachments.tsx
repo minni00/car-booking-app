@@ -1,7 +1,7 @@
 import { Camera, Eye, FileText, Gauge, Loader2, Paperclip, Plus, Trash2, X } from 'lucide-react'
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import { fmtBytes, cn } from '../lib/format'
-import { fileService } from '../services/fileService'
+import { fileService, type UploadPurpose } from '../services/fileService'
 import type { Attachment } from '../types'
 import { errorMessage } from './Toast'
 
@@ -12,10 +12,12 @@ interface AttachmentInputProps {
   accept?: string
   hint?: string
   capture?: boolean
+  /** ชนิดรูป กำหนดขนาดหลังย่อ — ค่าเริ่มต้น document (ใบเสร็จ/ใบสั่ง/เอกสาร) */
+  purpose?: UploadPurpose
 }
 
 /** แนบไฟล์ 1 ไฟล์ (Optional) พร้อมภาพตัวอย่าง */
-export function AttachmentInput({ value, onChange, label, accept = 'image/*,application/pdf', hint, capture }: AttachmentInputProps) {
+export function AttachmentInput({ value, onChange, label, accept = 'image/*,application/pdf', hint, capture, purpose = 'document' }: AttachmentInputProps) {
   const id = useId()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -25,7 +27,7 @@ export function AttachmentInput({ value, onChange, label, accept = 'image/*,appl
     setBusy(true)
     setError(null)
     try {
-      onChange(await fileService.upload(file))
+      onChange(await fileService.upload(file, purpose))
     } catch (err) {
       setError(errorMessage(err))
     } finally {
@@ -147,7 +149,7 @@ export function PhotoSlots({ value, onChange, labels, required }: { value: Attac
     setBusy(i)
     setError(null)
     try {
-      const a = await fileService.upload(file)
+      const a = await fileService.upload(file, 'condition') // สภาพรถด้านหน้า/หลัง
       const next = [...value]
       next[i] = a
       onChange(next.filter(Boolean))
@@ -169,7 +171,7 @@ export function PhotoSlots({ value, onChange, labels, required }: { value: Attac
           const inputId = `${baseId}-${i}`
           return (
             <div key={label} className="relative">
-              <label htmlFor={inputId} className={cn('flex aspect-[4/3] cursor-pointer flex-col items-center justify-center gap-1.5 overflow-hidden rounded-xl border text-xs text-muted transition', a ? 'border-line' : 'border-dashed border-ink/20 bg-paper/60 hover:border-accent hover:text-accent')}>
+              <label htmlFor={inputId} className={cn('flex aspect-[4/3] cursor-pointer flex-col lg:aspect-auto lg:h-44 items-center justify-center gap-1.5 overflow-hidden rounded-xl border text-xs text-muted transition', a ? 'border-line' : 'border-dashed border-ink/20 bg-paper/60 hover:border-accent hover:text-accent')}>
                 {a ? (
                   <img src={fileService.thumbOf(a)} alt={label} loading="lazy" decoding="async" className="size-full object-cover" />
                 ) : busy === i ? (
@@ -212,7 +214,7 @@ export function PhotoSlots({ value, onChange, labels, required }: { value: Attac
 }
 
 /** อัปโหลดรูปจากกล้อง 1 รูป (ใช้ร่วมกันใน PhotoInput / MultiPhotoInput) */
-function usePhotoUpload() {
+function usePhotoUpload(purpose: UploadPurpose) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const upload = async (file: File | undefined, done: (a: Attachment) => void) => {
@@ -220,7 +222,7 @@ function usePhotoUpload() {
     setBusy(true)
     setError(null)
     try {
-      done(await fileService.upload(file))
+      done(await fileService.upload(file, purpose))
     } catch (err) {
       setError(errorMessage(err))
     } finally {
@@ -231,13 +233,13 @@ function usePhotoUpload() {
 }
 
 /** รูปหน้าปัดเลขไมล์ 1 รูป (บังคับ) */
-export function PhotoInput({ value, onChange, label, placeholder }: { value: Attachment | null; onChange: (v: Attachment | null) => void; label: string; placeholder: string }) {
+export function PhotoInput({ value, onChange, label, placeholder, optional, icon: Icon = Gauge, purpose = 'odometer' }: { value: Attachment | null; onChange: (v: Attachment | null) => void; label: string; placeholder: string; optional?: boolean; icon?: typeof Gauge; purpose?: UploadPurpose }) {
   const id = useId()
-  const { busy, error, upload } = usePhotoUpload()
+  const { busy, error, upload } = usePhotoUpload(purpose)
   return (
     <div>
       <div className="mb-1.5 flex items-center gap-1.5 text-sm font-medium">
-        {label} <span className="font-normal text-red-600">*</span>
+        {label} {optional ? <span className="font-normal text-muted">(ถ้ามี)</span> : <span className="font-normal text-red-600">*</span>}
       </div>
       <div className="relative">
         <label htmlFor={id} className={cn('flex h-36 cursor-pointer flex-col items-center justify-center gap-1.5 overflow-hidden rounded-xl border text-sm text-muted transition sm:h-44', value ? 'border-line' : 'border-dashed border-ink/25 bg-paper/60 hover:border-accent hover:text-accent')}>
@@ -247,7 +249,7 @@ export function PhotoInput({ value, onChange, label, placeholder }: { value: Att
             <Loader2 className="size-5 animate-spin" />
           ) : (
             <>
-              <Gauge className="size-6" strokeWidth={1.6} />
+              <Icon className="size-6" strokeWidth={1.6} />
               {placeholder}
             </>
           )}
@@ -280,9 +282,9 @@ export function PhotoInput({ value, onChange, label, placeholder }: { value: Att
 }
 
 /** รูปหลายรูป (เช่น รูปรอย/ปัญหา) สูงสุด `max` รูป */
-export function MultiPhotoInput({ value, onChange, max = 4 }: { value: Attachment[]; onChange: (v: Attachment[]) => void; max?: number }) {
+export function MultiPhotoInput({ value, onChange, max = 4, purpose = 'damage' }: { value: Attachment[]; onChange: (v: Attachment[]) => void; max?: number; purpose?: UploadPurpose }) {
   const id = useId()
-  const { busy, error, upload } = usePhotoUpload()
+  const { busy, error, upload } = usePhotoUpload(purpose)
   return (
     <div>
       <div className="grid grid-cols-4 gap-2">

@@ -21,7 +21,9 @@ type PageImage = { jpeg: Uint8Array; w: number; h: number; pw: number; ph: numbe
 
 /** คืนไฟล์ที่เล็กที่สุดที่ยังชัด (อาจยังใหญ่กว่าเป้า ถ้าลดถึงขั้นต่ำแล้ว) */
 export async function shrinkPdf(file: Blob, targetBytes: number): Promise<Blob> {
-  const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise
+  // ไม่รันสคริปต์/ฟอร์มที่ฝังในไฟล์ — ใช้แค่วาดภาพหน้าเอกสาร
+  const task = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), enableXfa: false })
+  const doc = await task.promise
   try {
     let best: Blob | null = null
     for (const level of LEVELS) {
@@ -33,7 +35,7 @@ export async function shrinkPdf(file: Blob, targetBytes: number): Promise<Blob> 
     }
     return best!
   } finally {
-    void doc.destroy()
+    void task.destroy()
   }
 }
 

@@ -128,7 +128,7 @@ export function CarsTab() {
       </div>
 
       <Table
-        head={['รูป', 'ทะเบียน', 'รุ่น', 'เลขไมล์', 'เชื้อเพลิง / ที่นั่ง', 'จุดจอด', 'สถานะ', 'เปิดจอง / ปิดซ่อม', '']}
+        head={['รูป', 'ทะเบียน', 'รุ่น', 'เลขไมล์', 'จุดจอด', 'สถานะ', 'เปิดจอง', '']}
         empty={!cars.length}
         mobile={cars.map((car) => (
           <MobileCard key={car.id}>
@@ -136,7 +136,7 @@ export function CarsTab() {
               <CarImage car={car} className="h-14 w-20 shrink-0 rounded-lg" iconClassName="size-5" />
               <div className="min-w-0 flex-1">
                 <div className="flex items-start justify-between gap-2">
-                  <p className="line-clamp-1 leading-snug font-semibold">{carName(car)}</p>
+                  <p className="line-clamp-2 leading-snug font-semibold break-words">{carName(car)}</p>
                   <CarStatusBadge car={car} inUse={inUse.has(car.id)} overdue={overdueCars.has(car.id)} />
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-muted">
@@ -168,28 +168,25 @@ export function CarsTab() {
         {cars.map((car) => (
           <tr key={car.id}>
             {/* รูป 64×48 คงที่ */}
-            <Td className="w-[96px] min-w-[88px] py-2.5">
+            <Td className="w-[88px] min-w-[88px] py-2.5">
               <CarImage car={car} className="h-12 w-16 max-w-none shrink-0 rounded-lg object-cover" iconClassName="size-5" />
             </Td>
             <Td className="w-[110px]">
               <Plate plate={car.plate} size="sm" />
             </Td>
             {/* รุ่น: กว้าง 180–240px ชื่อสูงสุด 2 บรรทัด */}
-            <Td className="min-w-[180px] xl:w-[240px]">
+            <Td className="min-w-[180px] xl:w-[220px]">
               <p className="line-clamp-2 leading-snug font-medium" title={carName(car)}>
                 {carName(car)}
               </p>
               <p className="mt-0.5 text-xs text-muted">
-                {car.color}
+                {car.fuel} · {car.seats} ที่ · {car.color}
                 {all && <> · {branchName(car)}</>}
               </p>
             </Td>
             <Td className="num whitespace-nowrap">{fmtKm(car.mileage)}</Td>
-            <Td className="whitespace-nowrap">
-              {car.fuel} · {car.seats} ที่
-            </Td>
             {/* จุดจอด: กว้าง 160–260px ขึ้นบรรทัดใหม่ได้ (ไม่ตัดทิ้ง) */}
-            <Td className="min-w-[160px] max-w-[260px] text-muted">
+            <Td className="min-w-[130px] max-w-[240px] text-muted">
               <span className="line-clamp-2 leading-snug" title={car.parkingSpot}>
                 {car.parkingSpot}
               </span>
@@ -198,10 +195,7 @@ export function CarsTab() {
               <CarStatusBadge car={car} inUse={inUse.has(car.id)} overdue={overdueCars.has(car.id)} />
             </Td>
             <Td className="whitespace-nowrap">
-              <div className="flex items-center gap-2">
-                <Switch checked={car.status === 'available'} onChange={(v) => void toggle(car, v)} label="เปิดจอง" />
-                <span className="w-12 text-xs text-muted">{car.status === 'available' ? 'เปิดจอง' : 'ปิดซ่อม'}</span>
-              </div>
+              <Switch checked={car.status === 'available'} onChange={(v) => void toggle(car, v)} label="เปิดจอง" />
             </Td>
             <Td className="w-px pl-2 text-right whitespace-nowrap">
               <div className="flex items-center gap-1">
@@ -272,7 +266,7 @@ function CarFormModal({ id, initial, branches, onClose }: { id: string | null; i
             <p className="mb-1.5 text-sm font-medium">ภาพตัวอย่าง</p>
             <CarImage car={{ ...form }} full className="aspect-[16/10] w-full rounded-xl border border-line" />
           </div>
-          <AttachmentInput label="แนบรูปรถ" value={form.image} onChange={(v) => set('image', v)} accept="image/*" hint="ถ้าไม่แนบ ระบบจะแสดงไอคอนรถแทน" />
+          <AttachmentInput label="แนบรูปรถ" purpose="car" value={form.image} onChange={(v) => set('image', v)} accept="image/*" hint="ถ้าไม่แนบ ระบบจะแสดงไอคอนรถแทน" />
         </div>
 
         <div className="grid gap-3 sm:grid-cols-3">

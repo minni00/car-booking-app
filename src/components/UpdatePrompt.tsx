@@ -7,7 +7,7 @@ let updateSW: ((reload?: boolean) => Promise<void>) | null = null
 let listeners: Array<() => void> = []
 let needRefresh = false
 
-/** ลงทะเบียน service worker ครั้งเดียว (เฉพาะเว็บ/PWA — แอป Android ใช้ไฟล์ในแอปหรือโหลดจากเซิร์ฟเวอร์เอง) */
+/** ลงทะเบียน service worker ครั้งเดียว (เฉพาะเว็บ/PWA — แอป Android / iOS ใช้ไฟล์ในแอปหรือโหลดจากเซิร์ฟเวอร์เอง) */
 function ensureRegistered(): void {
   if (updateSW || isNativeApp() || !('serviceWorker' in navigator)) return
   updateSW = registerSW({

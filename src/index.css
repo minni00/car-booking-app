@@ -288,3 +288,26 @@ html.tl .max-h-\[55dvh\] {
 html.tl .max-h-\[min\(60dvh\,440px\)\] {
   max-height: min(calc(var(--app-h, 844px) * 0.6), 440px);
 }
+
+/*
+ * Fixed Layout (AppShell): โครงสูงพอดีจอ แถบหัวอยู่กับที่ เนื้อหาเลื่อนใน #app-scroll
+ * ความสูงอิงขนาดจอของเครื่องที่เปิด (มือถือ / iPad / คอม) — ไม่ขึ้นกับความยาวเนื้อหา
+ */
+.app-shell {
+  height: 100vh;
+  height: 100dvh;
+}
+.tablet-zoom .app-shell {
+  height: calc(100dvh / 1.2);
+}
+html.tl .app-shell {
+  height: 100%;
+}
+/* เปิด Modal / ดูรูปเต็มจอ (ล็อก body) → ล็อกพื้นที่เลื่อนเนื้อหาด้วย ไม่ให้หน้าหลังเลื่อนตาม */
+body[style*="overflow: hidden"] #app-scroll {
+  overflow-y: hidden;
+}
+html.app-fixed,
+html.app-fixed body {
+  overflow: hidden;
+}
