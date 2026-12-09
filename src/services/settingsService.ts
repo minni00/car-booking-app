@@ -14,7 +14,16 @@ export const SETTING_LIMITS = {
   returnReminder: { min: 5, max: 120 },
   overdueNotify: { min: 5, max: 120 },
   overdueRepeat: { min: 10, max: 240 },
+  /** รอบเช็กระยะ (กม.) — ใช้ทั้งรอบหลักและรอบเฉพาะรายคัน */
+  serviceInterval: { min: 1000, max: 100000 },
 } as const
+
+/** ตรวจรอบเช็กระยะ: จำนวนเต็ม 1,000–100,000 กม. */
+export function checkServiceInterval(v: number | null | undefined, label = 'รอบเช็กระยะ'): void {
+  if (v === undefined || v === null) return
+  const { min, max } = SETTING_LIMITS.serviceInterval
+  if (!Number.isInteger(v) || v < min || v > max) throw new Error(`${label}ต้องเป็นจำนวนเต็ม ${min.toLocaleString('th-TH')}–${max.toLocaleString('th-TH')} กม.`)
+}
 
 /** เบอร์ติดต่อฝ่ายยานพาหนะที่พนักงานเห็น + ที่มาของเบอร์ */
 export interface FleetContact {
@@ -54,6 +63,7 @@ export const settingsService = {
     check(patch.overdueNotifyMinutes, 'เวลาแจ้งใช้รถเกินเวลา ', SETTING_LIMITS.overdueNotify.min, SETTING_LIMITS.overdueNotify.max)
     check(patch.returnReminderMinutes, 'เวลาเตือนก่อนคืนรถ ', SETTING_LIMITS.returnReminder.min, SETTING_LIMITS.returnReminder.max)
     check(patch.overdueRepeatMinutes, 'ช่วงเตือนซ้ำ ', SETTING_LIMITS.overdueRepeat.min, SETTING_LIMITS.overdueRepeat.max)
+    checkServiceInterval(patch.serviceIntervalKm)
     if (patch.fleetContactPhone !== undefined) {
       patch = { ...patch, fleetContactPhone: patch.fleetContactPhone.trim() }
       if (patch.fleetContactPhone && !/^[0-9+\-\s]{3,20}$/.test(patch.fleetContactPhone)) throw new Error('เบอร์ติดต่อฝ่ายยานพาหนะไม่ถูกต้อง')

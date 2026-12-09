@@ -18,7 +18,7 @@ import { noticeContent, type TripNotice } from './overdueRules'
 export type { EmailKind, EmailMessage }
 
 /** แจ้งเตือนที่ส่งถึงแอดมิน/ผู้ดูแลเท่านั้น (กระดิ่งพาไปหน้าแอดมิน) */
-export const ADMIN_KINDS: ReadonlySet<EmailKind> = new Set<EmailKind>(['no_show', 'car_problem', 'issue_reported', 'maintenance_due', 'maintenance_overdue'])
+export const ADMIN_KINDS: ReadonlySet<EmailKind> = new Set<EmailKind>(['no_show', 'car_problem', 'issue_reported', 'ticket_reported', 'ticket_disputed', 'maintenance_due', 'maintenance_overdue'])
 /** แจ้งเตือนเรื่องรถ (ไม่ผูกกับการจอง) — กระดิ่งพาไปแท็บซ่อมบำรุง */
 export const MAINTENANCE_KINDS: ReadonlySet<EmailKind> = new Set<EmailKind>(['maintenance_due', 'maintenance_overdue'])
 
@@ -215,9 +215,15 @@ export const notificationService = {
       if (!r) continue
       const { html, text } = render({
         heading: 'รถที่จองไว้ไม่พร้อมใช้งาน',
-        intro: `รถ ${carLabel(car)} ถูกปิดซ่อมบำรุง ใช้ตามการจองนี้ไม่ได้ กรุณาเปลี่ยนรถในแอป หรือติดต่อแอดมิน`,
-        rows: [['รถ', carLabel(car)], ['วันเวลา', range(b)], ['วัตถุประสงค์', b.purpose]],
-        note: 'กด "แก้ไข" ที่การจองเพื่อเลือกรถคันอื่น หรือยกเลิกถ้าไม่ใช้แล้ว',
+        intro: `รถ ${carLabel(car)} ที่คุณจองไว้ต้องเข้าซ่อมบำรุง${car.maintenanceReason ? ` (${car.maintenanceReason})` : ''} จึงไม่สามารถใช้ตามการจองนี้ได้ กรุณาเลือกรถคันอื่นในแอป หรือติดต่อแอดมิน`,
+        rows: [
+          ['รถ', carLabel(car)],
+          ['วันเวลา', range(b)],
+          ['วัตถุประสงค์', b.purpose],
+          ...(car.maintenanceReason ? [['ปิดซ่อมเพื่อ', car.maintenanceReason] as [string, string]] : []),
+          ...(car.maintenanceUntil ? [['คาดว่าพร้อมใช้', fmtDateShort(parseDateKey(car.maintenanceUntil))] as [string, string]] : []),
+        ],
+        note: 'เปิดหน้า "การจองของฉัน" แล้วกด "เลือกรถคันอื่น" หรือยกเลิกการจองหากไม่ต้องการใช้แล้ว',
         bookingId: b.id,
       })
       await deliver({ kind: 'car_unavailable', bookingId: b.id, ...r, subject: `[FleetGo MCS] รถที่จองไม่พร้อมใช้งาน · ${car.plate} ${range(b)}`, html, text })
@@ -313,10 +319,55 @@ export const notificationService = {
         ['ข้อหา', t.violation || '-'],
         ['ค่าปรับ', fmtBaht(t.amount)],
       ],
-      note: 'ดูรายละเอียดและหลักฐานได้ที่หน้า "การจอง" → แท็บใบสั่ง',
+      note: 'ตรวจสอบรายละเอียดและหลักฐานที่หน้า "การจอง" → แท็บใบสั่ง แล้วกด "รับทราบ"',
       bookingId: t.matchedBookingId,
     })
     return deliver({ kind: 'ticket_issued', bookingId: t.matchedBookingId, to: [driver.email], cc: [], subject: `[FleetGo MCS] ใบสั่งจราจร · ${car?.plate ?? ''} · ${when}`, html, text })
+  },
+
+  /** ผู้ขับแจ้งว่าไม่ใช่ตนขับ → แจ้งแอดมินทุกคนให้ตรวจสอบ */
+  async ticketDisputed(t: Ticket): Promise<Sent | null> {
+    if (!t.matchedBookingId) return null
+    const [driver, car] = await Promise.all([t.matchedDriverId ? db.get('users', t.matchedDriverId) : undefined, db.get('cars', t.carId)])
+    const when = `${fmtDateShort(t.occurredAt)} · ${fmtTime(t.occurredAt)} น.`
+    return toAdmins({
+      kind: 'ticket_disputed',
+      bookingId: t.matchedBookingId,
+      subject: `[FleetGo MCS] ผู้ขับโต้แย้งใบสั่ง · ${car?.plate ?? ''} · ${driver?.name ?? '-'}`,
+      heading: 'ผู้ขับแจ้งว่าไม่ใช่ผู้ขับในเวลานั้น',
+      intro: `${driver?.name ?? 'ผู้ขับ'} โต้แย้งใบสั่ง ${t.violation} · ค่าปรับ ${fmtBaht(t.amount)}`,
+      rows: [
+        ['รถ', carLabel(car)],
+        ['วันเวลา', when],
+        ['ข้อหา', t.violation],
+        ['เหตุผล', t.disputeReason ?? '-'],
+      ],
+      note: 'ตรวจสอบเวลาและทะเบียนตามใบสั่งได้ที่ Admin Console → ใบสั่ง',
+    })
+  },
+
+  /** พนักงานบันทึกใบสั่งเอง → แจ้งแอดมินทุกคน (ติดตามการชำระ) */
+  async ticketReported(t: Ticket, reporterId: string): Promise<Sent | null> {
+    if (!t.matchedBookingId) return null
+    const [reporter, driver, car] = await Promise.all([db.get('users', reporterId), t.matchedDriverId ? db.get('users', t.matchedDriverId) : undefined, db.get('cars', t.carId)])
+    const when = `${fmtDateShort(t.occurredAt)} · ${fmtTime(t.occurredAt)} น.`
+    return toAdmins({
+      kind: 'ticket_reported',
+      bookingId: t.matchedBookingId,
+      subject: `[FleetGo MCS] พนักงานแจ้งใบสั่ง · ${car?.plate ?? ''} · ${reporter?.name ?? '-'}`,
+      heading: 'พนักงานแจ้งใบสั่งจราจร',
+      intro: `${reporter?.name ?? 'พนักงาน'} บันทึกใบสั่งที่ได้รับระหว่างใช้รถ · ${t.violation} · ค่าปรับ ${fmtBaht(t.amount)}`,
+      rows: [
+        ['รถ', carLabel(car)],
+        ['วันเวลา', when],
+        ['สถานที่', t.location || '-'],
+        ['ข้อหา', t.violation],
+        ['ค่าปรับ', fmtBaht(t.amount)],
+        ['ผู้ขับ', driver?.name ?? '-'],
+        ...(t.note ? [['หมายเหตุ', t.note] as [string, string]] : []),
+      ],
+      note: 'ตรวจสอบรูปใบสั่งและติดตามการชำระได้ที่ Admin Console → ใบสั่ง',
+    })
   },
 
   /** แอดมินเปลี่ยนรถให้การจอง → แจ้งผู้จอง/ผู้ขับขี่ */

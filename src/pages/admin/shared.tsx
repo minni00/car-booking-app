@@ -2,7 +2,7 @@ import { FileSpreadsheet, Trash2 } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { errorMessage, useToast } from '../../components/Toast'
 import { Button, ErrorText, Modal } from '../../components/ui'
-import { cn } from '../../lib/format'
+import { cn, fmtKm } from '../../lib/format'
 
 /**
  * ตารางข้อมูลแอดมิน
@@ -96,6 +96,28 @@ export function ExportPreviewModal({ open, onClose, filename, headers, rows, onC
       </div>
       {rows.length > previewRows.length && <p className="mt-2 text-xs text-muted">ยืนยันแล้วจะดาวน์โหลดข้อมูลทั้งหมด {rows.length} รายการ</p>}
     </Modal>
+  )
+}
+
+/**
+ * คำนวณเช็กระยะให้เห็นทันทีตอนแอดมินกรอก — เกณฑ์เดียวกับการแจ้งเตือน (maintenanceService.alerts)
+ * ครบครั้งถัดไป = ไมล์เช็กล่าสุด + รอบเช็กระยะ · เหลือ ≤ 1,000 กม. = ใกล้ถึง · ถึงแล้ว = เลยกำหนด
+ */
+export function ServiceDueBox({ mileage, lastServiceMileage, intervalKm, title = 'เช็กระยะครั้งถัดไป', className }: { mileage: number; lastServiceMileage: number; intervalKm: number; title?: string; className?: string }) {
+  const nextAt = lastServiceMileage + intervalKm
+  const left = nextAt - mileage
+  const level = left <= 0 ? 'overdue' : left <= 1000 ? 'soon' : 'ok'
+  return (
+    <div className={cn('rounded-xl px-4 py-3 text-[13px] leading-[1.6]', level === 'overdue' ? 'bg-red-50 text-red-800' : level === 'soon' ? 'bg-amber-50 text-amber-900' : 'bg-paper text-ink', className)}>
+      <p className="flex flex-wrap items-baseline justify-between gap-x-3">
+        <span className="font-medium">{title}</span>
+        <span className="num text-[15px] font-semibold">{fmtKm(nextAt)}</span>
+      </p>
+      <p className="num text-[12.5px] opacity-80">{lastServiceMileage.toLocaleString('th-TH')} + รอบ {intervalKm.toLocaleString('th-TH')} กม.</p>
+      <p className={cn('mt-1 font-medium', level === 'ok' && 'text-emerald-700')}>
+        {level === 'overdue' ? `เลยกำหนดมา ${fmtKm(-left)}` : level === 'soon' ? `ใกล้ถึงแล้ว · อีก ${fmtKm(left)}` : `อีก ${fmtKm(left)} จากไมล์ปัจจุบัน`}
+      </p>
+    </div>
   )
 }
 

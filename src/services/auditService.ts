@@ -39,8 +39,8 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
 /** ฟิลด์ที่บันทึกค่าเดิม → ใหม่ (ฟิลด์อื่น เช่น เวลาเข้าสู่ระบบล่าสุด ไม่บันทึก) */
 const FIELDS: Record<AuditEntity, Record<string, string>> = {
   car: {
-    plate: 'ทะเบียน', province: 'จังหวัด', brand: 'ยี่ห้อ', model: 'รุ่น', color: 'สี', seats: 'ที่นั่ง', fuel: 'เชื้อเพลิง', mileage: 'เลขไมล์',
-    status: 'สถานะ', branchId: 'สาขา', parkingSpot: 'จุดจอด', keyLocation: 'จุดเก็บกุญแจ', actExpiry: 'พ.ร.บ. หมดอายุ', lastServiceMileage: 'ไมล์เช็กระยะล่าสุด',
+    plate: 'ทะเบียน', province: 'จังหวัด', brand: 'ยี่ห้อ', model: 'รุ่น', color: 'สี', seats: 'ที่นั่ง', fuel: 'เชื้อเพลิง', transmission: 'เกียร์', mileage: 'เลขไมล์',
+    status: 'สถานะ', branchId: 'สาขา', parkingSpot: 'จุดจอด', keyLocation: 'จุดเก็บกุญแจ', actExpiry: 'พ.ร.บ. หมดอายุ', lastServiceMileage: 'ไมล์เช็กระยะล่าสุด', serviceIntervalKm: 'รอบเช็กระยะเฉพาะคัน (กม.)', maintenanceReason: 'ปิดซ่อมเพื่อ', maintenanceUntil: 'คาดว่าพร้อมใช้',
     'insurance.company': 'บริษัทประกัน', 'insurance.policyNo': 'เลขกรมธรรม์', 'insurance.type': 'ประเภทประกัน', 'insurance.phone': 'เบอร์ประกัน', 'insurance.expiry': 'ประกันหมดอายุ', image: 'รูปรถ',
   },
   branch: { code: 'รหัสสาขา', name: 'ชื่อสาขา', address: 'ที่อยู่', phone: 'โทรศัพท์' },
@@ -50,7 +50,7 @@ const FIELDS: Record<AuditEntity, Record<string, string>> = {
     fleetContactName: 'ผู้ติดต่อฝ่ายยานพาหนะ', fleetContactPhone: 'เบอร์ติดต่อฝ่ายยานพาหนะ',
     pickupReminderMinutes: 'เตือนก่อนรับรถ (นาที)', returnReminderMinutes: 'เตือนก่อนคืนรถ (นาที)', overdueNotifyMinutes: 'แจ้งใช้รถเกินเวลา (นาที)', overdueRepeatMinutes: 'เตือนซ้ำทุก (นาที)',
   },
-  ticket: { carId: 'รถ', occurredAt: 'วันเวลาที่ทำผิด', location: 'สถานที่', violation: 'ข้อหา', amount: 'ค่าปรับ (บาท)', status: 'สถานะ', matchedDriverId: 'ผู้ขับ', attachment: 'ไฟล์ใบสั่ง' },
+  ticket: { carId: 'รถ', occurredAt: 'วันเวลาที่ทำผิด', location: 'สถานที่', violation: 'ข้อหา', amount: 'ค่าปรับ (บาท)', status: 'สถานะ', matchedDriverId: 'ผู้ขับ', attachment: 'ไฟล์ใบสั่ง', note: 'หมายเหตุ', createdById: 'เพิ่มโดย', acknowledgedAt: 'ผู้ขับรับทราบ', disputeReason: 'เหตุผลที่ผู้ขับโต้แย้ง', disputedAt: 'วันที่โต้แย้ง' },
   maintenance: { carId: 'รถ', date: 'วันที่', type: 'ประเภท', description: 'รายละเอียด', vendor: 'ร้าน/อู่', cost: 'ค่าใช้จ่าย (บาท)', mileage: 'เลขไมล์', nextDueDate: 'วันหมดอายุใหม่', attachment: 'ไฟล์แนบ' },
   booking: { carId: 'รถ', driverId: 'ผู้ขับ', start: 'เวลาเริ่ม', end: 'เวลาสิ้นสุด', purpose: 'วัตถุประสงค์', passengers: 'ผู้โดยสาร', destination: 'ปลายทาง', status: 'สถานะ' },
   device: { name: 'อุปกรณ์', platform: 'ระบบ' },
@@ -58,6 +58,7 @@ const FIELDS: Record<AuditEntity, Record<string, string>> = {
 
 const VALUE_LABEL: Record<string, Record<string, string>> = {
   'car.status': { available: 'เปิดจอง', maintenance: 'ปิดซ่อมบำรุง' },
+  'car.transmission': { auto: 'ออโต้', manual: 'ธรรมดา' },
   'ticket.status': { pending: 'รอแจ้งผู้ขับ', notified: 'แจ้งผู้ขับแล้ว', paid: 'ชำระแล้ว' },
   'booking.status': { upcoming: 'รอใช้รถ', in_progress: 'กำลังใช้รถ', overdue: 'เกินกำหนดคืน', completed: 'ใช้งานเสร็จสิ้น', cancelled: 'ยกเลิก', no_show: 'No-Show' },
   'maintenance.type': { service: 'เช็กระยะ', repair: 'ซ่อม', tyre: 'ยาง', act: 'ต่อ พ.ร.บ.', insurance: 'ต่อประกัน', other: 'อื่น ๆ' },

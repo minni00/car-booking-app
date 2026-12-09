@@ -1,4 +1,4 @@
-import type { Attachment, AuditLog, Booking, Branch, Car, Device, EmailMessage, MaintenanceRecord, Settings, Ticket, User } from '../types'
+import type { Attachment, AuditLog, Booking, Branch, Car, Device, EmailMessage, MaintenanceRecord, Settings, Ticket, Transmission, User } from '../types'
 
 /**
  * Mock data สำหรับพัฒนาในเครื่อง
@@ -45,6 +45,9 @@ export function seedBranches(createdAt: string): Branch[] {
 export const LEGACY_BRANCH_IDS = ['br-bangna']
 
 /** สาขาของรถชุดเริ่มต้น */
+/** ประเภทเกียร์ของรถตัวอย่าง (ใช้ทั้งข้อมูลชุดใหม่และ migration) */
+export const SEED_CAR_GEAR: Record<string, Transmission> = { 'car-01': 'auto', 'car-02': 'auto', 'car-03': 'manual', 'car-04': 'auto', 'car-05': 'manual', 'car-06': 'auto' }
+
 export const SEED_CAR_BRANCH: Record<string, string> = { 'car-01': 'br-hq', 'car-02': 'br-hq', 'car-03': 'br-hq', 'car-04': 'br-chonburi', 'car-05': 'br-khonkaen', 'car-06': 'br-chonburi' }
 
 export function stockPhoto(file: string): Attachment {
@@ -154,7 +157,7 @@ export function createSeed(now = new Date()): Seed {
     { id: 'car-05', plate: '5กฉ 7890', province: 'กรุงเทพมหานคร', brand: 'Isuzu', model: 'D-Max Cab4', color: 'เงิน', seats: 4, fuel: 'ดีเซล', mileage: 128900, status: 'maintenance', parkingSpot: 'ศูนย์บริการ Isuzu พระราม 9', keyLocation: 'อยู่ที่ศูนย์บริการ', insurance: ins('ทิพยประกันภัย', 'TP-2201-9001', '1736', dateOnly(now, 90)), actExpiry: dateOnly(now, 75), lastServiceMileage: 120000 },
     { id: 'car-06', plate: '6กช 2468', province: 'กรุงเทพมหานคร', brand: 'Mazda', model: 'CX-5 2.0', color: 'เทา', seats: 5, fuel: 'เบนซิน', mileage: 61200, status: 'available', parkingSpot: 'B1 · เสา D2', keyLocation: 'ตู้กุญแจ ชั้น 1 ช่อง 06', insurance: ins('กรุงเทพประกันภัย', 'BKI-7788-5521', '1620', dateOnly(now, 160)), actExpiry: dateOnly(now, 190), lastServiceMileage: 60000 },
   ]
-  const cars: Car[] = baseCars.map((c) => ({ ...c, image: SEED_CAR_PHOTOS[c.id] ? stockPhoto(SEED_CAR_PHOTOS[c.id].file) : null, branchId: SEED_CAR_BRANCH[c.id] ?? null }))
+  const cars: Car[] = baseCars.map((c) => ({ ...c, image: SEED_CAR_PHOTOS[c.id] ? stockPhoto(SEED_CAR_PHOTOS[c.id].file) : null, branchId: SEED_CAR_BRANCH[c.id] ?? null, transmission: SEED_CAR_GEAR[c.id] }))
   const branches = seedBranches(created)
 
   const bookings: Booking[] = [

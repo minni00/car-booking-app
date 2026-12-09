@@ -12,7 +12,7 @@ import { carService } from '../services/carService'
 import { maintenanceService } from '../services/maintenanceService'
 import { fmtOverdue, isInUse, waitingOn } from '../services/overdueRules'
 import { settingsService } from '../services/settingsService'
-import { ticketService } from '../services/ticketService'
+import { needsAck, ticketService } from '../services/ticketService'
 import { userService } from '../services/userService'
 import type { Car } from '../types'
 
@@ -50,10 +50,11 @@ export function ActionCenter({ branchId }: { branchId?: string | null }) {
     const [mine, cars, myTickets0, pendingTickets] = await Promise.all([
       bookingService.listForUser(user.id, { activeOnly: true }),
       carService.listAll(),
-      ticketService.list({ matchedDriverId: user.id, status: 'notified' }),
+      ticketService.list({ matchedDriverId: user.id, status: ['pending', 'notified'] }),
       isAdmin ? ticketService.list({ status: 'pending' }) : Promise.resolve([]),
     ])
-    const tickets = [...myTickets0, ...pendingTickets]
+    // แอดมินที่เป็นผู้ขับด้วย: ใบเดียวกันอาจอยู่ทั้งสองรายการ
+    const tickets = [...new Map([...myTickets0, ...pendingTickets].map((t) => [t.id, t])).values()]
     const carOf = new Map(cars.map((c) => [c.id, c]))
     const plate = (id: string) => carOf.get(id)?.plate ?? 'รถ'
     const items: ActionItem[] = []
@@ -70,7 +71,7 @@ export function ActionCenter({ branchId }: { branchId?: string | null }) {
         const car = carOf.get(b.carId)
         const prev = waitingOn(b, active, now)
         if (car?.status === 'maintenance') {
-          items.push({ id: `cu-${b.id}`, tone: 'critical', icon: Wrench, title: `รถที่จองไม่พร้อมใช้งาน`, detail: `${car.plate} · ${toDateKey(b.start) === toDateKey() ? 'วันนี้' : fmtDateShort(b.start)} ${fmtTime(b.start)} น. — เปลี่ยนรถหรือยกเลิก`, to: `/trip/${b.id}`, cta: 'จัดการ' })
+          items.push({ id: `cu-${b.id}`, tone: 'critical', icon: Wrench, title: `รถที่จองไว้ต้องเข้าซ่อมบำรุง`, detail: `${car.plate}${car.maintenanceReason ? ` · ${car.maintenanceReason}` : ''} · ${toDateKey(b.start) === toDateKey() ? 'วันนี้' : fmtDateShort(b.start)} ${fmtTime(b.start)} น. · เลือกรถคันอื่นหรือยกเลิก`, to: `/trip/${b.id}`, cta: 'จัดการ' })
         } else if (prev) {
           items.push({ id: `wt-${b.id}`, tone: 'warning', icon: Hourglass, title: `รถ ${plate(b.carId)} ยังไม่ถูกคืน`, detail: `ผู้ใช้ก่อนหน้าเกินเวลา ${fmtOverdue(now - new Date(prev.end).getTime())} · คิวคุณ ${fmtTime(b.start)} น.`, to: `/trip/${b.id}` })
         }
@@ -83,7 +84,12 @@ export function ActionCenter({ branchId }: { branchId?: string | null }) {
       items.push({ id: 'lic-mine', tone: lic.kind === 'expired' ? 'critical' : 'warning', icon: IdCard, title: lic.kind === 'expired' ? 'ใบขับขี่ของคุณหมดอายุแล้ว' : 'ใบขับขี่ใกล้หมดอายุ', detail: `${licenseText(lic)} · ต่ออายุแล้วอัปเดตวันที่ในโปรไฟล์`, to: '/profile' })
     }
 
-    const myTickets = tickets.filter((t) => t.matchedDriverId === user.id && t.status === 'notified')
+    // ใบสั่งที่ต้องกดรับทราบก่อน · ที่เหลือ (รับทราบแล้ว ไม่ได้โต้แย้ง) = รอชำระ
+    const toAck = tickets.filter((t) => t.matchedDriverId === user.id && needsAck(t))
+    if (toAck.length) {
+      items.push({ id: 'tk-ack', tone: 'warning', icon: Receipt, title: toAck.length > 1 ? `ใบสั่งจราจรรอคุณรับทราบ ${toAck.length} ใบ` : 'ใบสั่งจราจรรอคุณรับทราบ', detail: toAck.length > 1 ? 'ตรวจสอบแล้วกดรับทราบ หรือแจ้งถ้าไม่ใช่คุณขับ' : `${toAck[0].violation} · ${plate(toAck[0].carId)} · ${fmtMoney(toAck[0].amount)}`, to: '/bookings?tab=tickets', cta: 'ตรวจสอบ' })
+    }
+    const myTickets = tickets.filter((t) => t.matchedDriverId === user.id && t.status === 'notified' && !needsAck(t) && !t.disputedAt)
     if (myTickets.length) {
       const sum = myTickets.reduce((s, t) => s + t.amount, 0)
       items.push({ id: 'tk-mine', tone: 'warning', icon: Receipt, title: myTickets.length > 1 ? `ใบสั่งจราจรรอชำระ ${myTickets.length} ใบ` : 'ใบสั่งจราจรรอชำระ', detail: myTickets.length > 1 ? `รวม ${fmtMoney(sum)}` : `${fmtMoney(sum)} · ${myTickets[0].violation} · ${plate(myTickets[0].carId)}`, to: '/bookings?tab=tickets' })

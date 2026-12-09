@@ -1,5 +1,6 @@
 import { Camera, Eye, FileText, Gauge, Loader2, Paperclip, Plus, Trash2, X } from 'lucide-react'
 import { useEffect, useId, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { fmtBytes, cn } from '../lib/format'
 import { fileService, type UploadPurpose } from '../services/fileService'
 import type { Attachment } from '../types'
@@ -14,10 +15,12 @@ interface AttachmentInputProps {
   capture?: boolean
   /** ชนิดรูป กำหนดขนาดหลังย่อ — ค่าเริ่มต้น document (ใบเสร็จ/ใบสั่ง/เอกสาร) */
   purpose?: UploadPurpose
+  /** บังคับแนบ (แสดง * แทน "ไม่บังคับ") */
+  required?: boolean
 }
 
 /** แนบไฟล์ 1 ไฟล์ (Optional) พร้อมภาพตัวอย่าง */
-export function AttachmentInput({ value, onChange, label, accept = 'image/*,application/pdf', hint, capture, purpose = 'document' }: AttachmentInputProps) {
+export function AttachmentInput({ value, onChange, label, accept = 'image/*,application/pdf', hint, capture, purpose = 'document', required }: AttachmentInputProps) {
   const id = useId()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -36,9 +39,9 @@ export function AttachmentInput({ value, onChange, label, accept = 'image/*,appl
   }
 
   return (
-    <div>
+    <div className="relative">
       <div className="mb-1.5 flex items-center gap-1.5 text-sm font-medium">
-        {label} <span className="font-normal text-muted">(ไม่บังคับ)</span>
+        {label} {required ? <span className="font-normal text-red-600">*</span> : <span className="font-normal text-muted">(ไม่บังคับ)</span>}
       </div>
       {value ? (
         <div className="flex items-center gap-3 rounded-xl border border-line bg-white p-2.5">
@@ -119,7 +122,8 @@ function Lightbox({ attachment, title, onClose }: { attachment: Attachment; titl
   }, [onClose])
   const image = fileService.isImage(attachment)
 
-  return (
+  // createPortal → body: เปิดจากในตาราง/หน้าต่างอื่นก็เต็มจอเสมอ
+  return createPortal(
     <div className="fixed inset-0 z-[60] flex flex-col bg-black/95 pb-safe backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => { e.stopPropagation(); onClose() }}>
       <div className="absolute inset-x-0 top-0 z-10 flex items-center gap-3 bg-gradient-to-b from-black/60 to-transparent pt-safe pr-2 pl-5 text-white">
         <p className="min-w-0 flex-1 truncate py-2 text-[15px] font-medium">{title}</p>
@@ -134,7 +138,8 @@ function Lightbox({ attachment, title, onClose }: { attachment: Attachment; titl
           <iframe src={attachment.url} title={attachment.name} onClick={(e) => e.stopPropagation()} className="h-full w-full max-w-4xl rounded-lg bg-white" />
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }
 
@@ -286,7 +291,7 @@ export function MultiPhotoInput({ value, onChange, max = 4, purpose = 'damage' }
   const id = useId()
   const { busy, error, upload } = usePhotoUpload(purpose)
   return (
-    <div>
+    <div className="relative">
       <div className="grid grid-cols-4 gap-2">
         {value.map((a, i) => (
           <div key={a.id} className="relative aspect-square overflow-hidden rounded-lg border border-line">

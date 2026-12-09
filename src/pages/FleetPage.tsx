@@ -1,4 +1,4 @@
-import { ArrowRight, MapPin, Search, Star } from 'lucide-react'
+import { ArrowRight, MapPin, Search, Star, Wrench } from 'lucide-react'
 import { useCurrentUser } from '../context/AuthContext'
 import { favFirst, useFavoriteCars } from '../lib/favorites'
 import { useState } from 'react'
@@ -13,9 +13,10 @@ import { useQuery } from '../lib/useQuery'
 import { Link } from '../router'
 import { bookingService } from '../services/bookingService'
 import { branchService } from '../services/branchService'
-import { carName, carService } from '../services/carService'
-import { fmtOverdue, isInUse, overdueMs } from '../services/overdueRules'
+import { carName, carService, carSpot, gearLabel, maintenanceNote } from '../services/carService'
+import { fmtOverdue, isInUse, overdueMs, pickupState } from '../services/overdueRules'
 import { settingsService } from '../services/settingsService'
+import { userService } from '../services/userService'
 import type { Car } from '../types'
 
 type Filter = 'all' | 'available' | 'maintenance'
@@ -26,14 +27,18 @@ export function FleetPage() {
   const user = useCurrentUser()
   const fav = useFavoriteCars(user.id)
   const { data, loading } = useQuery(async () => {
-    const [cars, bookings, branches, settings] = await Promise.all([carService.list(), bookingService.listActive(), branchService.list(), settingsService.get()])
+    const [cars, bookings, branches, settings, users] = await Promise.all([carService.list(), bookingService.listActive(), branchService.list(), settingsService.get(), userService.list()])
     const now = Date.now()
+    // รถคันเดียวกันมีทั้งคนกำลังใช้และคิวที่ถึงเวลา → แสดงคนที่กำลังใช้ (เรียงคิวรอไว้ก่อน ให้รายการที่ใช้อยู่ทับ)
     const current = new Map(
       bookings
         .filter((b) => isInUse(b) || (b.status === 'upcoming' && new Date(b.start).getTime() <= now && new Date(b.end).getTime() > now))
+        .sort((a, b) => Number(isInUse(a)) - Number(isInUse(b)))
         .map((b) => [b.carId, b] as const),
     )
-    return { cars, current, branches, serviceIntervalKm: settings.serviceIntervalKm }
+    // คิวที่ถึงเวลารับรถแล้วแต่ยังไม่มารับ → นับถอยหลังก่อนปล่อยคิว (กติกาเดียวกับ No-Show)
+    const pickupCtx = await bookingService.pickupContext([...current.values()])
+    return { cars, current, users, pickupCtx, noShowMinutes: settings.noShowMinutes, branches, serviceIntervalKm: settings.serviceIntervalKm }
   })
   const [branchId, setBranchId] = useBookingBranch(data?.branches)
 
@@ -51,7 +56,7 @@ export function FleetPage() {
   const term = q.trim().toLowerCase()
   // รถที่ปักหมุด (ใช้บ่อย) อยู่บนสุด
   const cars = favFirst(
-    branchCars.filter((c) => filter === 'all' || c.status === filter).filter((c) => !term || `${c.plate} ${c.brand} ${c.model}`.toLowerCase().includes(term)),
+    branchCars.filter((c) => filter === 'all' || c.status === filter).filter((c) => !term || `${c.plate} ${c.brand} ${c.model} ${gearLabel(c)}`.toLowerCase().includes(term)),
     fav.ids,
   )
 
@@ -133,11 +138,17 @@ export function FleetPage() {
         <div className="grid grid-cols-1 divide-y divide-line sm:grid-cols-2 sm:gap-x-5 sm:gap-y-8 sm:divide-y-0 lg:gap-x-6 xl:grid-cols-3">
           {cars.map((car) => {
             const cur = data.current.get(car.id)
+            const pickup = cur ? pickupState(cur, data.pickupCtx, data.noShowMinutes) : null
+            const pickupDue = pickup?.kind === 'due' ? pickup : null
+            const mine = !!cur && (cur.bookedById === user.id || cur.driverId === user.id)
+            // ใครรอใช้ / กำลังใช้รถคันนี้ — แสดงชื่อผู้ขับ (ไม่พบ → ผู้จอง)
+            const who = !cur ? '' : mine ? 'คุณ' : (data.users.find((u) => u.id === cur.driverId) ?? data.users.find((u) => u.id === cur.bookedById))?.name ?? 'พนักงาน'
             const bookable = car.status === 'available'
             const body = (
               <>
                 {/* รูปรถ: มือถือเป็นรูปย่อซ้าย (รายการแบบแอป) / iPad+ รูปเต็มความกว้าง 16:9 */}
-                <div className="relative w-[7.5rem] shrink-0 self-start overflow-hidden rounded-xl bg-paper sm:w-auto sm:rounded-2xl">
+                {/* iPad+: กว้างเต็มการ์ดเสมอ (self-stretch) — รถที่ไม่มีรูปได้กรอบ 16:9 เท่ารูปจริง ข้อความไม่เลื่อนขึ้น */}
+                <div className="relative w-[7.5rem] shrink-0 self-start overflow-hidden rounded-xl bg-paper sm:w-full sm:self-stretch sm:rounded-2xl">
                   <CarImage
                     car={car}
                     full
@@ -148,29 +159,47 @@ export function FleetPage() {
                 </div>
 
                 {/* รายละเอียด: 3 บรรทัดกระชับ */}
-                <div className="min-w-0 flex-1 sm:mt-2 sm:px-0.5">
+                <div className="min-w-0 flex-1 sm:mt-2 sm:flex sm:flex-col sm:px-0.5">
                   <div className="flex items-start justify-between gap-2 sm:items-center sm:gap-3">
                     <p className="line-clamp-2 text-[15px] leading-snug font-semibold break-words sm:line-clamp-1 sm:text-[16px]">{carName(car)}</p>
-                    <CarStatusBadge car={car} inUse={!!cur} overdue={cur?.status === 'overdue'} />
+                    <CarStatusBadge car={car} inUse={!!cur && isInUse(cur)} overdue={cur?.status === 'overdue'} pickupDue={!!pickupDue || (cur?.status === 'upcoming')} />
                   </div>
-                  <p className="num mt-0.5 text-[12.5px] text-muted sm:text-[13px]">
-                    <span className="font-medium text-ink/80 sm:hidden">{car.plate} · </span>
-                    {car.mileage.toLocaleString('th-TH')} กม. · {car.fuel} · {car.seats} ที่<span className="max-sm:hidden">นั่ง</span>
-                  </p>
-                  <div className="mt-1 flex items-center justify-between gap-3 text-[13px]">
-                    <span className="flex min-w-0 items-start gap-1 text-muted">
-                      <MapPin className="mt-[3px] size-3.5 shrink-0" strokeWidth={1.75} />
-                      <span className="line-clamp-2 leading-snug break-words">{bookable && cur?.status === 'overdue' ? <span className="font-medium text-red-600">เกินกำหนดคืน {fmtOverdue(overdueMs(cur))}</span> : bookable && cur ? <>ใช้งานถึง <span className="whitespace-nowrap">{fmtTime(cur.end)} น.</span></> : allBranches && branchName(car.branchId) ? `${branchName(car.branchId)} · ${car.parkingSpot}` : car.parkingSpot}</span>
+                  {/* สเปก: มือถือแยก 2 บรรทัดตายตัว (ทะเบียน · ไมล์ / เชื้อเพลิง · เกียร์ · ที่นั่ง) — iPad+ บรรทัดเดียว */}
+                  <p className="num mt-0.5 text-[12.5px] leading-snug text-muted sm:text-[13px]">
+                    <span className="block sm:inline">
+                      <span className="font-medium text-ink/80 sm:hidden">{car.plate} · </span>
+                      {car.mileage.toLocaleString('th-TH')} กม.<span className="max-sm:hidden"> · </span>
                     </span>
+                    <span className="whitespace-nowrap">{car.fuel}</span>{gearLabel(car) && <> · <span className="whitespace-nowrap">{gearLabel(car)}</span></>} · <span className="whitespace-nowrap">{car.seats} ที่<span className="max-sm:hidden">นั่ง</span></span>
+                  </p>
+                  {/* จุดจอด + กุญแจ เต็มความกว้าง · สาขาบรรทัดถัดไป · มือถือแตะทั้งการ์ดเพื่อจอง (ไม่มีปุ่มบีบข้อความ) */}
+                  <div className="mt-1.5 flex items-start justify-between gap-3 text-[13px]">
+                    <div className="min-w-0 flex-1">
+                      <p className="flex items-start gap-1 text-muted">
+                        <MapPin className="mt-[3px] size-3.5 shrink-0" strokeWidth={1.75} />
+                        <span className="leading-snug break-words">{bookable && cur?.status === 'overdue' ? <span className="font-medium text-red-600">{who} ยังไม่คืนรถ · <span className="whitespace-nowrap">เกินกำหนด {fmtOverdue(overdueMs(cur))}</span></span> : bookable && cur?.status === 'upcoming' ? <span className="font-medium text-amber-700">{mine ? 'คุณจองไว้' : <>{who} รอรับรถ</>}{pickupDue && <> · <span className="whitespace-nowrap">{mine ? 'เริ่มใช้รถภายใน' : 'ปล่อยคิวใน'} {fmtOverdue(pickupDue.msLeft + 60_000 - 1)}</span></>}</span> : bookable && cur ? <><span className="font-medium text-ink">{who} กำลังใช้</span> · <span className="whitespace-nowrap">ถึง {fmtTime(cur.end)} น.</span></> : carSpot(car) || 'ยังไม่ระบุจุดจอด'}</span>
+                      </p>
+                      {/* ปิดซ่อม: บอกว่าซ่อมอะไร · คาดว่าพร้อมเมื่อไร (แอดมินกรอกตอนปิด) */}
+                      {maintenanceNote(car) && (
+                        <p className="mt-0.5 flex items-start gap-1 font-medium text-amber-800">
+                          <Wrench className="mt-[3px] size-3.5 shrink-0" strokeWidth={1.75} />
+                          <span className="leading-snug break-words">{maintenanceNote(car)}</span>
+                        </p>
+                      )}
+                      {allBranches && branchName(car.branchId) && <p className="mt-0.5 pl-[18px] text-[12px] leading-snug break-words text-muted/80">{branchName(car.branchId)}</p>}
+                    </div>
                     {bookable ? (
-                      <span className="flex shrink-0 items-center gap-1 font-semibold text-brand">
+                      <span className="flex shrink-0 items-center gap-1 font-semibold text-brand max-sm:hidden">
                         จอง <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" />
                       </span>
                     ) : (
-                      <span className="shrink-0 text-muted">ปิดจองชั่วคราว</span>
+                      <span className="shrink-0 text-muted max-sm:hidden">ปิดจองชั่วคราว</span>
                     )}
                   </div>
-                  <CarHealth car={car} intervalKm={data.serviceIntervalKm} />
+                  {/* iPad+: กล่องเช็กระยะ/พ.ร.บ./ประกันชิดล่าง ตรงแนวเดียวกันทุกการ์ดในแถว */}
+                  <div className="sm:mt-auto">
+                    <CarHealth car={car} intervalKm={data.serviceIntervalKm} />
+                  </div>
                 </div>
               </>
             )
@@ -178,11 +207,11 @@ export function FleetPage() {
             return (
               <div key={car.id} className="group/card relative py-3.5 first:pt-0 sm:py-0">
                 {bookable ? (
-                  <Link to={`/book/${car.id}`} className="group flex gap-3 sm:block">
+                  <Link to={`/book/${car.id}`} className="group flex gap-3 sm:h-full sm:flex-col sm:gap-0">
                     {body}
                   </Link>
                 ) : (
-                  <div className="flex gap-3 opacity-60 sm:block">{body}</div>
+                  <div className="flex gap-3 opacity-60 sm:h-full sm:flex-col sm:gap-0">{body}</div>
                 )}
                 {/* ปักหมุดรถที่ใช้บ่อย → ขึ้นบนสุด (ปุ่มแยกจากลิงก์จอง) */}
                 <button
@@ -224,7 +253,7 @@ function docStatus(expiry: string): { level: Level; text: string } {
 
 /** เช็กระยะ / พ.ร.บ. / ประกัน ของรถแต่ละคัน */
 function CarHealth({ car, intervalKm }: { car: Car; intervalKm: number }) {
-  const left = car.lastServiceMileage + intervalKm - car.mileage
+  const left = car.lastServiceMileage + (car.serviceIntervalKm || intervalKm) - car.mileage
   const service: { level: Level; text: string } =
     left <= 0 ? { level: 'overdue', text: `เลย ${Math.abs(left).toLocaleString('th-TH')} กม.` } : { level: left <= 1000 ? 'soon' : 'ok', text: `อีก ${left.toLocaleString('th-TH')} กม.` }
   const items: Array<[string, { level: Level; text: string }]> = [

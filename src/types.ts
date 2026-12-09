@@ -63,6 +63,8 @@ export interface Branch {
 
 export type CarStatus = 'available' | 'maintenance'
 export type FuelType = 'เบนซิน' | 'ดีเซล' | 'ไฮบริด' | 'ไฟฟ้า'
+/** ประเภทเกียร์: auto = อัตโนมัติ (ออโต้) · manual = ธรรมดา */
+export type Transmission = 'auto' | 'manual'
 
 export interface Insurance {
   company: string
@@ -81,6 +83,8 @@ export interface Car {
   color: string
   seats: number
   fuel: FuelType
+  /** ประเภทเกียร์ — ไม่มีค่า = ยังไม่ระบุ (รถที่เพิ่มก่อนมีช่องนี้) */
+  transmission?: Transmission
   mileage: number
   status: CarStatus
   /** ชั้น/เสาจอดล่าสุด */
@@ -91,8 +95,14 @@ export interface Car {
   insurance: Insurance
   actExpiry: string // พ.ร.บ. YYYY-MM-DD
   lastServiceMileage: number
+  /** รอบเช็กระยะเฉพาะคันนี้ (กม.) — ไม่มีค่า = ใช้รอบหลักในหน้าตั้งค่า (Settings.serviceIntervalKm) */
+  serviceIntervalKm?: number | null
   /** สาขาที่รถสังกัด — null/ไม่มี = ยังไม่ระบุสาขา */
   branchId?: string | null
+  /** ปิดซ่อมเพื่อทำอะไร (แอดมินเลือกตอนปิด) — เปิดจองแล้วล้างเป็น null · รถที่ปิดก่อนมีช่องนี้ = ไม่มีค่า */
+  maintenanceReason?: string | null
+  /** คาดว่าพร้อมใช้วันไหน YYYY-MM-DD (ไม่บังคับ) */
+  maintenanceUntil?: string | null
   /** เวลาที่แอดมินลบรถ — เก็บแถวไว้ให้ประวัติ/รายงานเดิมยังแสดงทะเบียนได้ · ไม่แสดงในรายการรถและจองไม่ได้ */
   removedAt?: string | null
 }
@@ -257,6 +267,17 @@ export interface Ticket {
   matchedBookingId?: string | null
   matchedDriverId?: string | null
   attachment?: Attachment | null
+  /** พนักงานบันทึกเอง (ระหว่างใช้รถ / ตอนคืน / หลังคืน) — ไม่มีค่า = แอดมินบันทึก */
+  reportedById?: string | null
+  /** แอดมินที่เพิ่มใบสั่งในหน้า Admin Console (ใบสั่งเก่าก่อนมีฟิลด์นี้ = ไม่มีค่า ดูได้จากประวัติการแก้ไข) */
+  createdById?: string | null
+  /** ผู้ขับกดรับทราบใบสั่ง (ใบที่ผู้ขับบันทึกเอง = รับทราบตอนบันทึก) */
+  acknowledgedAt?: string | null
+  /** ผู้ขับแจ้งว่าไม่ใช่ตนขับ — รอแอดมินตรวจสอบ */
+  disputeReason?: string | null
+  disputedAt?: string | null
+  /** หมายเหตุจากผู้บันทึก */
+  note?: string
   createdAt: string
 }
 
@@ -355,6 +376,9 @@ export type EmailKind =
   | 'no_show'
   | 'car_problem'
   | 'issue_reported'
+  /** พนักงานบันทึกใบสั่งเอง → แจ้งแอดมิน (bookingId = การจองที่โดนใบสั่ง) */
+  | 'ticket_reported'
+  | 'ticket_disputed'
   /** ซ่อมบำรุง/พ.ร.บ./ประกัน ใกล้ถึงกำหนด · เลยกำหนดแล้ว — bookingId เก็บคีย์กันส่งซ้ำ (maint:รถ:เรื่อง:อ้างอิง:ช่วง) */
   | 'maintenance_due'
   | 'maintenance_overdue'

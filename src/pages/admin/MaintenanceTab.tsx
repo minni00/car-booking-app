@@ -8,19 +8,21 @@ import { downloadCSV } from '../../lib/download'
 import { cn, fmtBaht, fmtKm } from '../../lib/format'
 import { useQuery } from '../../lib/useQuery'
 import { carService } from '../../services/carService'
-import { MAINTENANCE_TYPE_LABEL, maintenanceService, type MaintenanceAlert, type MaintenanceInput } from '../../services/maintenanceService'
+import { MAINTENANCE_TYPE_LABEL, maintenanceService, serviceIntervalOf, type MaintenanceAlert, type MaintenanceInput } from '../../services/maintenanceService'
 import { settingsService } from '../../services/settingsService'
 import type { Car, MaintenanceRecord, MaintenanceType } from '../../types'
 import { useBranchScope } from './branchScope'
-import { DeleteButton, ExportButton, ExportPreviewModal, MobileActions, MobileCard, Table, Td } from './shared'
+import { CloseForMaintenanceModal } from './CloseForMaintenanceModal'
+import { DeleteButton, ExportButton, ExportPreviewModal, MobileActions, MobileCard, ServiceDueBox, Table, Td } from './shared'
 
 type Editing = { record: MaintenanceRecord | null; preset?: Partial<MaintenanceInput> }
 
 export function MaintenanceTab() {
   const { scopeCars, scopeByCar } = useBranchScope()
-  const toast = useToast()
   const [editing, setEditing] = useState<Editing | null>(null)
   const [exportOpen, setExportOpen] = useState(false)
+  // ปิดซ่อมจากการแจ้งเตือนเช็กระยะ → เปิดหน้าต่างถามเหตุผล (เลือก "เช็กระยะ" ไว้ให้)
+  const [closing, setClosing] = useState<Car | null>(null)
   const { data, loading } = useQuery(async () => {
     const [records, cars, settings] = await Promise.all([maintenanceService.list(), carService.listAll(), settingsService.get()])
     return { records, cars, settings, alerts: maintenanceService.alerts(cars.filter((c) => !c.removedAt), settings) }
@@ -54,20 +56,14 @@ export function MaintenanceTab() {
   const quickFix = (a: MaintenanceAlert) => {
     const car = carOf(a.carId)
     const type: MaintenanceType = a.kind === 'service' ? 'service' : a.kind
-    setEditing({ record: null, preset: { carId: a.carId, type, mileage: car?.mileage ?? 0, description: a.kind === 'service' ? `เช็กระยะ ${(((car?.lastServiceMileage ?? 0) + settings.serviceIntervalKm)).toLocaleString('th-TH')} กม.` : MAINTENANCE_TYPE_LABEL[type] } })
+    setEditing({ record: null, preset: { carId: a.carId, type, mileage: car?.mileage ?? 0, description: a.kind === 'service' ? `เช็กระยะ ${(((car?.lastServiceMileage ?? 0) + (car ? serviceIntervalOf(car, settings) : settings.serviceIntervalKm))).toLocaleString('th-TH')} กม.` : MAINTENANCE_TYPE_LABEL[type] } })
   }
 
-  const setMaintenance = async (car: Car) => {
-    try {
-      await carService.setStatus(car.id, 'maintenance')
-      toast(`${car.plate} ปิดซ่อมบำรุงแล้ว`)
-    } catch (err) {
-      toast(errorMessage(err), 'error')
-    }
-  }
+  const setMaintenance = (car: Car) => setClosing(car)
 
   return (
     <div className="space-y-5 md:space-y-6">
+      {closing && <CloseForMaintenanceModal car={closing} preset="เช็กระยะ" onClose={() => setClosing(null)} />}
       <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-line md:grid-cols-4">
         <Stat label={`ค่าใช้จ่ายปี ${year + 543}`} value={fmtBaht(yearCost)} />
         <Stat label="รายการซ่อมทั้งหมด" value={records.length} />
@@ -76,7 +72,7 @@ export function MaintenanceTab() {
       </div>
 
       <Card>
-        <CardHeader icon={AlertTriangle} title="การแจ้งเตือน" subtitle={`เช็กระยะทุก ${settings.serviceIntervalKm.toLocaleString('th-TH')} กม. · พ.ร.บ./ประกัน ล่วงหน้า 30 วัน`} />
+        <CardHeader icon={AlertTriangle} title="การแจ้งเตือน" subtitle={`เช็กระยะตามรอบของแต่ละคัน (รอบหลัก ${settings.serviceIntervalKm.toLocaleString('th-TH')} กม.) · พ.ร.บ./ประกัน ล่วงหน้า 30 วัน`} />
         {alerts.length === 0 ? (
           <p className="px-5 py-6 text-sm text-muted">ไม่มีรายการที่ต้องดำเนินการ</p>
         ) : (
@@ -95,7 +91,7 @@ export function MaintenanceTab() {
                   <div className="mt-2 flex flex-wrap gap-2 md:mt-3">
                     <Button size="sm" variant="secondary" icon={Plus} onClick={() => quickFix(a)}>บันทึกรายการ</Button>
                     {car && a.kind === 'service' && car.status === 'available' && (
-                      <Button size="sm" variant="ghost" icon={Wrench} onClick={() => void setMaintenance(car)}>ปิดซ่อม</Button>
+                      <Button size="sm" variant="ghost" icon={Wrench} onClick={() => setMaintenance(car)}>ปิดซ่อม</Button>
                     )}
                   </div>
                 </li>
@@ -190,12 +186,12 @@ export function MaintenanceTab() {
         rows={exportRows}
         onConfirm={confirmExport}
       />
-      {editing && <MaintenanceFormModal key={editing.record?.id ?? 'new'} editing={editing} cars={cars.filter((c) => !c.removedAt || c.id === editing.record?.carId)} onClose={() => setEditing(null)} />}
+      {editing && <MaintenanceFormModal key={editing.record?.id ?? 'new'} editing={editing} cars={cars.filter((c) => !c.removedAt || c.id === editing.record?.carId)} intervalKm={settings.serviceIntervalKm} onClose={() => setEditing(null)} />}
     </div>
   )
 }
 
-function MaintenanceFormModal({ editing, cars, onClose }: { editing: Editing; cars: Car[]; onClose: () => void }) {
+function MaintenanceFormModal({ editing, cars, intervalKm, onClose }: { editing: Editing; cars: Car[]; intervalKm: number; onClose: () => void }) {
   const toast = useToast()
   const r = editing.record
   const [form, setForm] = useState<MaintenanceInput>(() =>
@@ -207,6 +203,11 @@ function MaintenanceFormModal({ editing, cars, onClose }: { editing: Editing; ca
   const [error, setError] = useState<string | null>(null)
   const set = <K extends keyof MaintenanceInput>(k: K, v: MaintenanceInput[K]) => setForm((f) => ({ ...f, [k]: v }))
   const needsDue = form.type === 'act' || form.type === 'insurance'
+  const car = cars.find((c) => c.id === form.carId)
+  // เช็กระยะ: เริ่มรอบใหม่เมื่อไมล์ที่กรอก > ไมล์เช็กล่าสุดของรถ (เกณฑ์เดียวกับ maintenanceService)
+  // แก้ไขรายการเช็กระยะที่เป็นรอบปัจจุบันของรถ (ไมล์ไม่เปลี่ยน) = แสดงรอบถัดไปตามเดิม
+  const currentCycle = form.type === 'service' && !!car && !!r && r.type === 'service' && r.mileage === car.lastServiceMileage && form.mileage === r.mileage
+  const resetsCycle = (form.type === 'service' && !!car && form.mileage > car.lastServiceMileage) || currentCycle
 
   const save = async () => {
     setBusy(true)
@@ -255,10 +256,22 @@ function MaintenanceFormModal({ editing, cars, onClose }: { editing: Editing; ca
             </Select>
           </Field>
           <Field label="วันที่"><Input type="date" value={form.date} onChange={(e) => set('date', e.target.value)} /></Field>
-          <Field label="เลขไมล์ (กม.)" hint={form.type === 'service' ? 'บันทึกเช็กระยะจะรีเซ็ตรอบเตือน 10,000 กม.' : undefined}>
+          <Field label="เลขไมล์ (กม.)" hint={car ? `ไมล์ปัจจุบันของรถ ${fmtKm(car.mileage)}${form.type === 'service' ? ` · เช็กล่าสุด ${fmtKm(car.lastServiceMileage)}` : ''}` : undefined}>
             <Input type="number" min={0} value={form.mileage} onChange={(e) => set('mileage', Number(e.target.value))} />
           </Field>
         </div>
+        {form.type === 'service' && car && (
+          resetsCycle ? (
+            <div className="space-y-2">
+              <ServiceDueBox mileage={Math.max(car.mileage, form.mileage)} lastServiceMileage={form.mileage} intervalKm={car.serviceIntervalKm || intervalKm} title={currentCycle ? 'เช็กระยะครั้งถัดไป' : 'หลังบันทึก · เช็กระยะครั้งถัดไป'} />
+              {form.mileage > car.mileage && <p className="text-xs text-muted">เลขไมล์ที่กรอกมากกว่าไมล์ปัจจุบันของรถ ระบบจะอัปเดตไมล์รถเป็น {fmtKm(form.mileage)} ด้วย</p>}
+            </div>
+          ) : (
+            <p className="rounded-xl bg-amber-50 px-4 py-3 text-[13px] text-amber-900">
+              เลขไมล์ไม่เกินไมล์เช็กระยะล่าสุดของรถ ({fmtKm(car.lastServiceMileage)}) · บันทึกได้ แต่ระบบจะไม่เริ่มนับรอบเช็กระยะใหม่
+            </p>
+          )
+        )}
         {needsDue && (
           <Field label={form.type === 'act' ? 'วันหมดอายุ พ.ร.บ. ใหม่' : 'วันหมดอายุกรมธรรม์ใหม่'} hint="ระบบจะอัปเดตวันหมดอายุในข้อมูลรถให้อัตโนมัติ">
             <Input type="date" value={form.nextDueDate ?? ''} onChange={(e) => set('nextDueDate', e.target.value)} />

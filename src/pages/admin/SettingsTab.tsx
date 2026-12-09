@@ -1,4 +1,4 @@
-import { AlarmClock, Phone, Save, Timer, TimerOff } from 'lucide-react'
+import { AlarmClock, Gauge, Phone, Save, Timer, TimerOff } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { TestDataReset } from '../../components/AppDownload'
 import { BookingRules } from '../../components/BookingRules'
@@ -30,6 +30,7 @@ export function SettingsTab() {
   const [pickup, setPickup] = useState(30)
   const [ret, setRet] = useState(30)
   const [overdue, setOverdue] = useState(15)
+  const [serviceKm, setServiceKm] = useState(10000)
   const [contactName, setContactName] = useState('')
   const [contactPhone, setContactPhone] = useState('')
   const [busy, setBusy] = useState(false)
@@ -43,6 +44,7 @@ export function SettingsTab() {
     setPickup(m.pickup)
     setRet(m.return)
     setOverdue(m.overdue)
+    setServiceKm(data.serviceIntervalKm)
     setContactName(data.fleetContactName ?? '')
     setContactPhone(data.fleetContactPhone ?? '')
   }, [data])
@@ -54,10 +56,11 @@ export function SettingsTab() {
   const pickupValid = inRange(pickup, SETTING_LIMITS.pickupReminder)
   const retValid = inRange(ret, SETTING_LIMITS.returnReminder)
   const overdueValid = inRange(overdue, SETTING_LIMITS.overdueNotify)
+  const serviceValid = inRange(serviceKm, SETTING_LIMITS.serviceInterval)
   const contactValid = !contactPhone.trim() || /^[0-9+\-\s]{3,20}$/.test(contactPhone.trim())
   const contactDirty = contactName.trim() !== (data.fleetContactName ?? '') || contactPhone.trim() !== (data.fleetContactPhone ?? '')
-  const dirty = buffer !== data.bufferMinutes || noShow !== data.noShowMinutes || pickup !== saved.pickup || ret !== saved.return || overdue !== saved.overdue || contactDirty
-  const allValid = bufferValid && noShowValid && pickupValid && retValid && overdueValid && contactValid
+  const dirty = buffer !== data.bufferMinutes || noShow !== data.noShowMinutes || pickup !== saved.pickup || ret !== saved.return || overdue !== saved.overdue || serviceKm !== data.serviceIntervalKm || contactDirty
+  const allValid = bufferValid && noShowValid && pickupValid && retValid && overdueValid && serviceValid && contactValid
   // เบอร์ที่พนักงานเห็นตอนนี้ (ยังไม่ตั้ง = ใช้เบอร์แอดมินในรายชื่อ)
   const effective = users ? fleetContact({ ...data, fleetContactName: contactName, fleetContactPhone: contactValid ? contactPhone : '' }, users) : null
   const exportFilename = `fleetgo-settings-${toDateKey()}.csv`
@@ -68,7 +71,7 @@ export function SettingsTab() {
   const save = async () => {
     setBusy(true)
     try {
-      await settingsService.update({ bufferMinutes: buffer, noShowMinutes: noShow, pickupReminderMinutes: pickup, returnReminderMinutes: ret, overdueNotifyMinutes: overdue, fleetContactName: contactName, fleetContactPhone: contactPhone })
+      await settingsService.update({ bufferMinutes: buffer, noShowMinutes: noShow, pickupReminderMinutes: pickup, returnReminderMinutes: ret, overdueNotifyMinutes: overdue, serviceIntervalKm: serviceKm, fleetContactName: contactName, fleetContactPhone: contactPhone })
       toast('บันทึกการตั้งค่าแล้ว มีผลทันที')
     } catch (err) {
       toast(errorMessage(err), 'error')
@@ -108,6 +111,17 @@ export function SettingsTab() {
             <AlertField title="ก่อนเวลารับรถ" who="ผู้ขับ" value={pickup} onChange={setPickup} presets={[15, 30, 60]} limits={SETTING_LIMITS.pickupReminder} example={pickupValid && <>รับรถ 12:00 → เตือนเวลา <b className="num font-medium text-ink">{after12(-pickup)}</b> น.</>} />
             <AlertField title="ก่อนเวลาคืนรถ" who="ผู้ขับ" value={ret} onChange={setRet} presets={[15, 30, 60]} limits={SETTING_LIMITS.returnReminder} example={retValid && <>คืนรถ 12:00 → เตือนเวลา <b className="num font-medium text-ink">{after12(-ret)}</b> น.</>} />
             <AlertField title="ใช้รถเกินเวลา" who="ผู้ขับ และแอดมิน" value={overdue} onChange={setOverdue} presets={[5, 15, 30]} limits={SETTING_LIMITS.overdueNotify} example={overdueValid && <>คืนรถ 12:00 ยังไม่คืน → แจ้งเวลา <b className="num font-medium text-ink">{after12(overdue)}</b> น.</>} />
+          </div>
+        </Card>
+        <Card>
+          <CardHeader icon={Gauge} title="รอบเช็กระยะ" subtitle="รอบหลักของรถทุกคัน · รถที่ตั้งรอบเฉพาะไว้ในข้อมูลรถ ใช้ค่าของคันนั้นแทน" />
+          <div className="p-5">
+            <KmField value={serviceKm} onChange={setServiceKm} presets={[5000, 10000, 15000, 20000]} limits={SETTING_LIMITS.serviceInterval} />
+            {serviceValid && (
+              <p className="mt-3 text-sm text-muted">
+                ตัวอย่าง: เช็กระยะล่าสุดที่ 40,000 กม. → ครบครั้งถัดไปที่ <span className="num font-medium text-ink">{(40000 + serviceKm).toLocaleString('th-TH')}</span> กม. · เตือนล่วงหน้าเมื่อเหลือไม่ถึง 1,000 กม.
+              </p>
+            )}
           </div>
         </Card>
         <Card>
@@ -197,6 +211,41 @@ function AlertField({ title, who, example, ...field }: { title: string; who: str
 }
 
 const inRange = (v: number, l: { min: number; max: number }) => Number.isInteger(v) && v >= l.min && v <= l.max
+
+/** รอบเช็กระยะ: ปุ่มค่าที่ใช้บ่อย + ช่องพิมพ์เอง (กม.) */
+function KmField({ value, onChange, presets, limits }: { value: number; onChange: (v: number) => void; presets: number[]; limits: { min: number; max: number } }) {
+  const [text, setText] = useState(String(value))
+  useEffect(() => {
+    setText((t) => (Number(t) === value && t.trim() !== '' ? t : String(value)))
+  }, [value])
+  const invalid = !inRange(value, limits)
+  return (
+    <div>
+      <Segmented<number> value={value} onChange={onChange} className="w-full" options={presets.map((v) => ({ value: v, label: `${v.toLocaleString('th-TH')}` }))} />
+      <label className="mt-3 flex items-center gap-3">
+        <span className="shrink-0 text-sm text-muted">หรือกำหนดเอง</span>
+        <span className="relative w-40">
+          <Input
+            type="number"
+            inputMode="numeric"
+            min={limits.min}
+            max={limits.max}
+            step={1000}
+            value={text}
+            onChange={(e) => {
+              setText(e.target.value)
+              onChange(e.target.value.trim() === '' ? Number.NaN : Number(e.target.value))
+            }}
+            aria-invalid={invalid}
+            className={cn('num pr-12', invalid && 'border-red-400 focus:border-red-500 focus:ring-red-500/10')}
+          />
+          <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm text-muted">กม.</span>
+        </span>
+      </label>
+      {invalid && <p className="mt-1.5 text-[13px] text-red-600">กรุณาใส่จำนวนเต็ม {limits.min.toLocaleString('th-TH')}–{limits.max.toLocaleString('th-TH')} กม.</p>}
+    </div>
+  )
+}
 
 /** ปุ่มค่าที่ใช้บ่อย + ช่องพิมพ์จำนวนนาทีเอง */
 function MinutesField({ value, onChange, presets, zeroLabel, limits }: { value: number; onChange: (v: number) => void; presets: number[]; zeroLabel?: string; limits: { min: number; max: number } }) {

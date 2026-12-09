@@ -1,4 +1,4 @@
-import { ArrowLeft, Building2, CalendarDays, Check, ChevronRight, Fuel, Gauge, MapPin, UserRound, Users } from 'lucide-react'
+import { ArrowLeft, Building2, CalendarDays, Check, ChevronRight, Cog, Fuel, Gauge, MapPin, UserRound, Users } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AvailabilityGrid } from '../components/AvailabilityGrid'
 import { BookingRules } from '../components/BookingRules'
@@ -16,7 +16,7 @@ import { licenseState } from '../lib/license'
 import { Link, navigate, useLocation } from '../router'
 import { bookingService, UnreturnedCarError, type BookingInput, type DriverClash } from '../services/bookingService'
 import { branchService } from '../services/branchService'
-import { carName, carService } from '../services/carService'
+import { carName, carService, carSpot, gearLabel } from '../services/carService'
 import { settingsService } from '../services/settingsService'
 import { userService } from '../services/userService'
 import type { Destination, GeoPoint } from '../types'
@@ -292,8 +292,8 @@ export function BookingPage({ carId }: { carId: string }) {
                 <p className="line-clamp-1 leading-snug font-semibold">{carName(car)}</p>
                 <button type="button" onClick={() => { setPickerBranch(null); setCarPickerOpen(true) }} className="-my-1 -mr-1 shrink-0 rounded-md px-1.5 py-1 text-[13px] font-medium text-brand active:bg-brand-soft">เปลี่ยนรถ</button>
               </div>
-              <p className="num mt-0.5 text-[12.5px] text-muted"><span className="font-medium text-ink/80">{car.plate}</span> · {car.fuel} · {car.seats} ที่ · {fmtKm(car.mileage)}</p>
-              <p className="mt-0.5 flex items-start gap-1 text-[12.5px] text-muted"><MapPin className="mt-[2px] size-3.5 shrink-0" /><span className="line-clamp-2 leading-snug break-words">{[carBranch, car.parkingSpot].filter(Boolean).join(' · ')}</span></p>
+              <p className="num mt-0.5 text-[12.5px] text-muted"><span className="font-medium text-ink/80">{car.plate}</span>{[car.fuel, gearLabel(car), `${car.seats} ที่`, fmtKm(car.mileage)].filter(Boolean).map((t) => <span key={t}> · <span className="whitespace-nowrap">{t}</span></span>)}</p>
+              <p className="mt-0.5 flex items-start gap-1 text-[12.5px] text-muted"><MapPin className="mt-[2px] size-3.5 shrink-0" /><span className="leading-snug break-words">{[carBranch, carSpot(car) || 'ยังไม่ระบุจุดจอด'].filter(Boolean).join(' · ')}</span></p>
             </div>
           </Card>
           <Card className="hidden overflow-hidden sm:flex">
@@ -315,8 +315,9 @@ export function BookingPage({ carId }: { carId: string }) {
               <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 text-sm sm:mt-4 sm:gap-x-5">
                 <span className="flex items-center gap-1.5"><Gauge className="size-4 text-muted" />{fmtKm(car.mileage)}</span>
                 <span className="flex items-center gap-1.5"><Fuel className="size-4 text-muted" />{car.fuel}</span>
+                {gearLabel(car) && <span className="flex items-center gap-1.5"><Cog className="size-4 text-muted" />{gearLabel(car)}</span>}
                 <span className="flex items-center gap-1.5"><Users className="size-4 text-muted" />{car.seats} ที่นั่ง</span>
-                <span className="flex items-center gap-1.5"><MapPin className="size-4 text-muted" />{car.parkingSpot}</span>
+                <span className="flex items-start gap-1.5"><MapPin className="mt-[3px] size-4 shrink-0 text-muted" />{carSpot(car) || 'ยังไม่ระบุจุดจอด'}</span>
               </div>
               <div className="mt-3 flex justify-end">
                 <Button variant="secondary" size="sm" onClick={() => { setPickerBranch(null); setCarPickerOpen(true) }}>เปลี่ยนรถ</Button>
@@ -495,7 +496,7 @@ export function BookingPage({ carId }: { carId: string }) {
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-semibold">{carName(candidate)}</span>
                   <span className="mt-0.5 block text-sm text-muted">
-                    <span className="num">{candidate.plate}</span> · {candidate.fuel} · {candidate.seats} ที่นั่ง
+                    <span className="num">{candidate.plate}</span> · {[candidate.fuel, gearLabel(candidate), `${candidate.seats} ที่นั่ง`].filter(Boolean).join(' · ')}
                     {pickerBranchId === ALL_BRANCHES && branchName(candidate.branchId) && <span className="block truncate text-[13px]">{branchName(candidate.branchId)}</span>}
                   </span>
                 </span>
@@ -536,7 +537,7 @@ export function BookingPage({ carId }: { carId: string }) {
                 <SummaryRow label="ผู้โดยสาร" value={`${passengers} คน`} />
                 <SummaryRow label="ปลายทาง" value={destText.trim() || 'ไม่ระบุ'} />
                 {carBranch && <SummaryRow label="สาขา" value={carBranch} />}
-                <SummaryRow label="จุดจอด / กุญแจ" value={`${car.parkingSpot} · ${car.keyLocation}`} />
+                <SummaryRow label="จุดจอด / กุญแจ" value={carSpot(car) || 'ยังไม่ระบุจุดจอด'} />
               </dl>
             </div>
             <div>

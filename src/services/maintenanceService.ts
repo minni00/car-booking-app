@@ -23,6 +23,9 @@ export interface MaintenanceAlert {
   detail: string
 }
 
+/** รอบเช็กระยะของรถคันนี้: รอบเฉพาะคัน ถ้าไม่ได้ตั้ง = รอบหลักในหน้าตั้งค่า */
+export const serviceIntervalOf = (car: Pick<Car, 'serviceIntervalKm'>, settings: Pick<Settings, 'serviceIntervalKm'>): number => car.serviceIntervalKm || settings.serviceIntervalKm
+
 /** ผลข้างเคียงต่อข้อมูลรถ เมื่อบันทึกเช็กระยะ / ต่อ พ.ร.บ. / ต่อประกัน */
 async function applyToCar(input: MaintenanceInput): Promise<void> {
   const car = await db.get('cars', input.carId)
@@ -81,8 +84,8 @@ export const maintenanceService = {
   /** เตือนเช็กระยะทุก N กม. และ พ.ร.บ./ประกันล่วงหน้า 30 วัน */
   alerts(cars: Car[], settings: Settings): MaintenanceAlert[] {
     const out: MaintenanceAlert[] = []
-    const interval = settings.serviceIntervalKm
     for (const car of cars) {
+      const interval = serviceIntervalOf(car, settings)
       const since = car.mileage - car.lastServiceMileage
       const nextAt = car.lastServiceMileage + interval
       if (since >= interval) {

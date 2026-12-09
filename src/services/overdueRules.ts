@@ -223,6 +223,24 @@ export function planNoShows(bookings: Booking[], noShowMinutes: number, now = Da
   return cut
 }
 
+/** สถานะแสดงผลของคิวที่ถึงเวลารับรถแล้วแต่ยังไม่กดเริ่มใช้ */
+export type PickupState = { kind: 'due'; msLeft: number } | { kind: 'waiting' }
+
+/**
+ * ถึงเวลารับรถแล้วแต่ยังไม่เริ่มใช้ — คำนวณจากเวลาเท่านั้น (ไม่เปลี่ยนข้อมูล) · กติกาเดียวกับ planNoShows
+ * - waiting = รอรถคืน: ผู้ใช้ก่อนหน้ายังไม่คืนรถ → ยังไม่ถูกตัดสิทธิ์
+ * - due = ถึงเวลารับรถ: msLeft = เวลาที่เหลือก่อนตัดสิทธิ์ No-Show (นับใหม่จากเวลาที่คนก่อนคืนรถ ถ้าคืนหลังเวลาเริ่ม)
+ * - null = ยังไม่ถึงเวลา หรือไม่ใช่คิวที่รอใช้รถ
+ * `others` = รายการ active + ที่เพิ่งคืนรถ (bookingService.pickupContext)
+ */
+export function pickupState(b: Booking, others: Booking[], noShowMinutes: number, now = Date.now()): PickupState | null {
+  if (b.status !== 'upcoming' || now < ms(b.start)) return null
+  const sameCar = others.filter((x) => x.carId === b.carId && x.id !== b.id)
+  if (sameCar.some((x) => isInUse(x))) return { kind: 'waiting' }
+  const from = Math.max(ms(b.start), ...sameCar.map((x) => (x.actualEnd ? ms(x.actualEnd) : 0)))
+  return { kind: 'due', msLeft: Math.max(0, from + noShowMinutes * MIN - now) }
+}
+
 /** คิวที่เลยเวลาเริ่มแล้วเก่าสุด — ใช้ดึงเฉพาะรายการที่คืนรถหลังเวลานี้ (undefined = ไม่มีคิวที่ต้องตรวจ No-Show) */
 export function noShowSince(active: Booking[], noShowMinutes: number, now = Date.now()): string | undefined {
   const due = active.filter((b) => b.status === 'upcoming' && now > ms(b.start) + noShowMinutes * MIN).map((b) => b.start)

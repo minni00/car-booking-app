@@ -278,6 +278,19 @@ export const bookingService = {
     return all.sort((a, b) => a.start.localeCompare(b.start))
   },
 
+  /**
+   * ข้อมูลประกอบสถานะ "ถึงเวลารับรถ / รอรถคืน" (overdueRules.pickupState) ของคิวที่เลยเวลาเริ่มแล้ว
+   * ดึงเฉพาะรายการ active + ที่เพิ่งคืนรถ (เหมือนการตัดสิทธิ์ No-Show) · ไม่มีคิวที่ถึงเวลา = ไม่ดึงอะไร
+   */
+  async pickupContext(mine: Booking[]): Promise<Booking[]> {
+    const now = Date.now()
+    const started = mine.filter((b) => b.status === 'upcoming' && new Date(b.start).getTime() <= now).map((b) => b.start)
+    if (!started.length) return []
+    const since = started.sort()[0]
+    const [active, returned] = await Promise.all([listActive(), db.list('bookings', { status: 'completed', endAfter: since })])
+    return [...active, ...returned]
+  },
+
   async get(id: string): Promise<Booking | undefined> {
     await sweep()
     return db.get('bookings', id)

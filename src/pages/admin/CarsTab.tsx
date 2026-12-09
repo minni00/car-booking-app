@@ -10,11 +10,13 @@ import { downloadCSV } from '../../lib/download'
 import { fmtKm } from '../../lib/format'
 import { useQuery } from '../../lib/useQuery'
 import { bookingService } from '../../services/bookingService'
-import { carName, carService, type CarInput } from '../../services/carService'
+import { SETTING_LIMITS, settingsService } from '../../services/settingsService'
+import { carName, carService, carSpot, gearLabel, maintenanceNote, TRANSMISSION_LABEL, type CarInput } from '../../services/carService'
 import { isInUse } from '../../services/overdueRules'
-import type { Branch, Car, FuelType } from '../../types'
+import type { Branch, Car, FuelType, Transmission } from '../../types'
 import { useBranchScope } from './branchScope'
-import { DeleteButton, ExportButton, ExportPreviewModal, MobileActions, MobileCard, Table, Td } from './shared'
+import { CloseForMaintenanceModal, draftReason, emptyMaintenanceDraft, MaintenanceReasonFields } from './CloseForMaintenanceModal'
+import { DeleteButton, ExportButton, ExportPreviewModal, MobileActions, MobileCard, ServiceDueBox, Table, Td } from './shared'
 
 const FUELS: FuelType[] = ['เบนซิน', 'ดีเซล', 'ไฮบริด', 'ไฟฟ้า']
 
@@ -26,6 +28,7 @@ const emptyCar = (): CarInput => ({
   color: '',
   seats: 5,
   fuel: 'เบนซิน',
+  transmission: 'auto',
   mileage: 0,
   status: 'available',
   parkingSpot: '',
@@ -47,6 +50,8 @@ export function CarsTab() {
   const toast = useToast()
   const [editing, setEditing] = useState<{ id: string | null; form: CarInput } | null>(null)
   const [exportOpen, setExportOpen] = useState(false)
+  // ปิดซ่อม: ถามก่อนว่าปิดเพื่อทำอะไร
+  const [closing, setClosing] = useState<Car | null>(null)
   const { branches, branchId, all, scopeCars, scopeByCar, branchName } = useBranchScope()
 
   const { data, loading } = useQuery(async () => {
@@ -66,7 +71,7 @@ export function CarsTab() {
   const overdueCars = new Set(bookings.filter((b) => b.status === 'overdue').map((b) => b.carId))
   const todayCount = bookings.filter((b) => toDateKey(b.start) === today && b.status !== 'cancelled').length
   const exportFilename = `fleetgo-cars-${all ? '' : `${branches.find((b) => b.id === branchId)?.code ?? ''}-`}${today}.csv`
-  const exportHeaders = ['รหัสรถ', 'สาขา', 'ทะเบียน', 'จังหวัด', 'ยี่ห้อ', 'รุ่น', 'สี', 'ที่นั่ง', 'เชื้อเพลิง', 'เลขไมล์', 'สถานะการจอง', 'สถานะการใช้', 'จุดจอด', 'จุดรับกุญแจ', 'บริษัทประกัน', 'เลขกรมธรรม์', 'ประเภทประกัน', 'โทรศัพท์ประกัน', 'หมดอายุประกัน', 'หมดอายุ พ.ร.บ.', 'ไมล์เช็กระยะล่าสุด', 'รูปภาพ']
+  const exportHeaders = ['รหัสรถ', 'สาขา', 'ทะเบียน', 'จังหวัด', 'ยี่ห้อ', 'รุ่น', 'สี', 'ที่นั่ง', 'เชื้อเพลิง', 'เกียร์', 'เลขไมล์', 'สถานะการจอง', 'สถานะการใช้', 'จุดจอด', 'จุดรับกุญแจ', 'บริษัทประกัน', 'เลขกรมธรรม์', 'ประเภทประกัน', 'โทรศัพท์ประกัน', 'หมดอายุประกัน', 'หมดอายุ พ.ร.บ.', 'ไมล์เช็กระยะล่าสุด', 'รูปภาพ']
   const exportRows = cars.map((car) => [
     car.id,
     branchName(car),
@@ -77,6 +82,7 @@ export function CarsTab() {
     car.color,
     car.seats,
     car.fuel,
+    gearLabel(car) || 'ยังไม่ระบุ',
     car.mileage,
     car.status === 'available' ? 'เปิดจอง' : 'ปิดซ่อม',
     car.status === 'maintenance' ? 'ซ่อมบำรุง' : inUse.has(car.id) ? 'กำลังใช้' : 'ว่าง',
@@ -94,6 +100,7 @@ export function CarsTab() {
   const confirmExport = () => downloadCSV(exportFilename, exportHeaders, exportRows)
 
   const toggle = async (car: Car, open: boolean) => {
+    if (!open) return setClosing(car)
     try {
       await carService.setStatus(car.id, open ? 'available' : 'maintenance')
       toast(open ? `${car.plate} เปิดให้จองแล้ว` : `${car.plate} ปิดซ่อมบำรุงแล้ว`)
@@ -142,14 +149,15 @@ export function CarsTab() {
                 <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-muted">
                   <Plate plate={car.plate} size="sm" />
                   <span className="num">{fmtKm(car.mileage)}</span>
-                  <span>· {car.fuel} · {car.seats} ที่</span>
+                  <span>· {[car.fuel, gearLabel(car), `${car.seats} ที่`].filter(Boolean).join(' · ')}</span>
                 </div>
               </div>
             </div>
             <p className="mt-2 flex items-start gap-1.5 text-[12.5px] leading-snug text-muted">
               <MapPin className="mt-0.5 size-3.5 shrink-0" />
-              <span className="min-w-0 break-words">{car.parkingSpot || 'ยังไม่ระบุจุดจอด'}{all && <> · {branchName(car)}</>}</span>
+              <span className="min-w-0 break-words">{carSpot(car) || 'ยังไม่ระบุจุดจอด'}{all && <> · {branchName(car)}</>}</span>
             </p>
+            {maintenanceNote(car) && <p className="mt-1 flex items-start gap-1.5 text-[12.5px] leading-snug font-medium text-amber-800"><Wrench className="mt-0.5 size-3.5 shrink-0" />{maintenanceNote(car)}</p>}
             <MobileActions>
               <label className="flex items-center gap-2.5">
                 <Switch checked={car.status === 'available'} onChange={(v) => void toggle(car, v)} label="เปิดจอง" />
@@ -180,15 +188,18 @@ export function CarsTab() {
                 {carName(car)}
               </p>
               <p className="mt-0.5 text-xs text-muted">
-                {car.fuel} · {car.seats} ที่ · {car.color}
+                {[car.fuel, gearLabel(car), `${car.seats} ที่`, car.color].filter(Boolean).join(' · ')}
                 {all && <> · {branchName(car)}</>}
               </p>
+              {/* ปิดซ่อมเพื่ออะไร · คาดว่าพร้อม (ขึ้นบรรทัดใหม่ได้ ตารางไม่กว้างขึ้น) */}
+              {maintenanceNote(car) && <p className="mt-1 flex items-start gap-1 text-xs leading-snug font-medium text-amber-800"><Wrench className="mt-px size-3 shrink-0" />{maintenanceNote(car)}</p>}
             </Td>
             <Td className="num whitespace-nowrap">{fmtKm(car.mileage)}</Td>
             {/* จุดจอด: กว้าง 160–260px ขึ้นบรรทัดใหม่ได้ (ไม่ตัดทิ้ง) */}
             <Td className="min-w-[130px] max-w-[240px] text-muted">
-              <span className="line-clamp-2 leading-snug" title={car.parkingSpot}>
-                {car.parkingSpot}
+              <span className="flex items-start gap-1.5" title={carSpot(car)}>
+                <MapPin className="mt-[3px] size-3.5 shrink-0" />
+                <span className="leading-snug break-words">{carSpot(car) || 'ยังไม่ระบุจุดจอด'}</span>
               </span>
             </Td>
             <Td className="whitespace-nowrap">
@@ -217,6 +228,7 @@ export function CarsTab() {
         rows={exportRows}
         onConfirm={confirmExport}
       />
+      {closing && <CloseForMaintenanceModal car={closing} onClose={() => setClosing(null)} />}
       {editing && <CarFormModal key={editing.id ?? 'new'} id={editing.id} initial={editing.form} branches={branches} onClose={() => setEditing(null)} />}
     </div>
   )
@@ -225,8 +237,15 @@ export function CarsTab() {
 function CarFormModal({ id, initial, branches, onClose }: { id: string | null; initial: CarInput; branches: Branch[]; onClose: () => void }) {
   const toast = useToast()
   const [form, setForm] = useState<CarInput>(initial)
+  // เปลี่ยนสถานะเป็นปิดซ่อมในฟอร์ม → ต้องบอกเหตุผลเหมือนกดสวิตช์
+  const [draft, setDraft] = useState(() => emptyMaintenanceDraft())
+  const closingNow = form.status === 'maintenance' && initial.status !== 'maintenance'
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const { data: settings } = useQuery(() => settingsService.get(), [])
+  const serviceAhead = form.lastServiceMileage > form.mileage
+  const ownInterval = form.serviceIntervalKm ?? null
+  const intervalInvalid = ownInterval !== null && (!Number.isInteger(ownInterval) || ownInterval < SETTING_LIMITS.serviceInterval.min || ownInterval > SETTING_LIMITS.serviceInterval.max)
 
   const set = <K extends keyof CarInput>(k: K, v: CarInput[K]) => setForm((f) => ({ ...f, [k]: v }))
   const setIns = (k: keyof CarInput['insurance'], v: string) => setForm((f) => ({ ...f, insurance: { ...f.insurance, [k]: v } }))
@@ -236,8 +255,16 @@ function CarFormModal({ id, initial, branches, onClose }: { id: string | null; i
     setError(null)
     try {
       if (!form.brand.trim() || !form.model.trim()) throw new Error('กรุณากรอกยี่ห้อและรุ่น')
-      if (id) await carService.update(id, form)
-      else await carService.create(form)
+      const reason = draftReason(draft)
+      if (closingNow && !reason) throw new Error('กรุณาเลือกว่าปิดซ่อมเพื่อทำอะไร')
+      if (id) {
+        // สถานะเปลี่ยน → ผ่าน setStatus (บันทึก/ล้างเหตุผล + แจ้งผู้จองที่ได้รับผลกระทบ)
+        const { status, maintenanceReason, maintenanceUntil, ...rest } = form
+        void maintenanceReason
+        void maintenanceUntil
+        await carService.update(id, status === initial.status ? form : rest)
+        if (status !== initial.status) await carService.setStatus(id, status, closingNow ? { reason, until: draft.until || null } : undefined)
+      } else await carService.create(closingNow ? { ...form, maintenanceReason: reason, maintenanceUntil: draft.until || null } : form)
       toast(id ? 'บันทึกข้อมูลรถแล้ว' : 'เพิ่มรถใหม่แล้ว')
       onClose()
     } catch (err) {
@@ -276,6 +303,9 @@ function CarFormModal({ id, initial, branches, onClose }: { id: string | null; i
               {branches.map((b) => <option key={b.id} value={b.id}>{b.code} · {b.name}</option>)}
             </Select>
           </Field>
+          {/* จุดจอด + จุดรับกุญแจ อยู่บนสุด (ใต้สาขา) ไม่ต้องเลื่อนหา */}
+          <Field label="ชั้น/เสาจอดประจำ"><Input value={form.parkingSpot} onChange={(e) => set('parkingSpot', e.target.value)} placeholder="B1 · เสา A3" /></Field>
+          <Field label="จุดรับกุญแจ" className="sm:col-span-2"><Input value={form.keyLocation} onChange={(e) => set('keyLocation', e.target.value)} placeholder="ตู้กุญแจ ชั้น 1 ช่อง 01" /></Field>
           <Field label="ทะเบียน"><Input value={form.plate} onChange={(e) => set('plate', e.target.value)} placeholder="1กข 1234" /></Field>
           <Field label="จังหวัด"><Input value={form.province} onChange={(e) => set('province', e.target.value)} /></Field>
           <Field label="สี"><Input value={form.color} onChange={(e) => set('color', e.target.value)} /></Field>
@@ -284,6 +314,12 @@ function CarFormModal({ id, initial, branches, onClose }: { id: string | null; i
           <Field label="เชื้อเพลิง">
             <Select value={form.fuel} onChange={(e) => set('fuel', e.target.value as FuelType)}>
               {FUELS.map((f) => <option key={f}>{f}</option>)}
+            </Select>
+          </Field>
+          <Field label="เกียร์">
+            <Select value={form.transmission ?? ''} onChange={(e) => set('transmission', (e.target.value || undefined) as Transmission | undefined)}>
+              {!form.transmission && <option value="">ยังไม่ระบุ</option>}
+              {(Object.keys(TRANSMISSION_LABEL) as Transmission[]).map((t) => <option key={t} value={t}>{t === 'auto' ? 'อัตโนมัติ (ออโต้)' : 'ธรรมดา'}</option>)}
             </Select>
           </Field>
           <Field label="ที่นั่ง"><Input type="number" min={1} value={form.seats} onChange={(e) => set('seats', Number(e.target.value))} /></Field>
@@ -295,10 +331,27 @@ function CarFormModal({ id, initial, branches, onClose }: { id: string | null; i
           </Field>
           <Field label="เลขไมล์ปัจจุบัน (กม.)"><Input type="number" min={0} value={form.mileage} onChange={(e) => set('mileage', Number(e.target.value))} /></Field>
           <Field label="เช็กระยะล่าสุดที่ (กม.)"><Input type="number" min={0} value={form.lastServiceMileage} onChange={(e) => set('lastServiceMileage', Number(e.target.value))} /></Field>
+          {/* เว้นว่าง = ใช้รอบหลักในหน้าตั้งค่า · กรอก = รอบเฉพาะคันนี้ (เช่น ตามคู่มือรถรุ่นนั้น) */}
+          <Field
+            label="รอบเช็กระยะ (กม.)"
+            optional
+            hint={intervalInvalid ? <span className="text-red-600">ใส่จำนวนเต็ม {SETTING_LIMITS.serviceInterval.min.toLocaleString('th-TH')}–{SETTING_LIMITS.serviceInterval.max.toLocaleString('th-TH')} กม.</span> : ownInterval === null ? `เว้นว่าง = ใช้รอบหลัก${settings ? ` ${settings.serviceIntervalKm.toLocaleString('th-TH')} กม.` : ''} (หน้าตั้งค่า)` : 'รอบเฉพาะคันนี้ ตามคู่มือรถ'}
+          >
+            <Input type="number" min={SETTING_LIMITS.serviceInterval.min} step={1000} value={ownInterval ?? ''} onChange={(e) => set('serviceIntervalKm', e.target.value.trim() === '' ? null : Number(e.target.value))} placeholder={settings ? settings.serviceIntervalKm.toLocaleString('th-TH') : ''} />
+          </Field>
           <Field label="พ.ร.บ. หมดอายุ"><Input type="date" value={form.actExpiry} onChange={(e) => set('actExpiry', e.target.value)} /></Field>
-          <Field label="ชั้น/เสาจอดประจำ" className="sm:col-span-2"><Input value={form.parkingSpot} onChange={(e) => set('parkingSpot', e.target.value)} placeholder="B1 · เสา A3" /></Field>
-          <Field label="จุดรับกุญแจ"><Input value={form.keyLocation} onChange={(e) => set('keyLocation', e.target.value)} /></Field>
         </div>
+        {/* คำนวณจากเลขไมล์ที่กรอก — ตรวจตัวเลขก่อนบันทึก */}
+        {serviceAhead ? (
+          <p className="rounded-xl bg-red-50 px-4 py-3 text-[13px] text-red-800">ไมล์เช็กระยะล่าสุด ({fmtKm(form.lastServiceMileage)}) มากกว่าเลขไมล์ปัจจุบัน ({fmtKm(form.mileage)}) · ตรวจตัวเลขอีกครั้ง</p>
+        ) : settings && form.mileage > 0 && !intervalInvalid ? (
+          <ServiceDueBox mileage={form.mileage} lastServiceMileage={form.lastServiceMileage} intervalKm={ownInterval || settings.serviceIntervalKm} />
+        ) : null}
+        {closingNow && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-4">
+            <MaintenanceReasonFields value={draft} onChange={setDraft} />
+          </div>
+        )}
 
         <div>
           <p className="mb-2 font-semibold">ประกันภัย</p>

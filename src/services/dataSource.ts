@@ -1,5 +1,5 @@
 import { config } from '../config'
-import { createSeed, DEMO_ADMIN_ID, DEMO_STAFF_ID, DEMO_STAFF_USER, overdueDemoBookings, LEGACY_BRANCH_IDS, SEED_CAR_BRANCH, SEED_TRIP_DETAILS, SEED_CAR_PHOTOS, seedBranches, stockPhoto, type Seed } from '../data/mockData'
+import { createSeed, DEMO_ADMIN_ID, DEMO_STAFF_ID, DEMO_STAFF_USER, overdueDemoBookings, LEGACY_BRANCH_IDS, SEED_CAR_BRANCH, SEED_CAR_GEAR, SEED_TRIP_DETAILS, SEED_CAR_PHOTOS, seedBranches, stockPhoto, type Seed } from '../data/mockData'
 import { emitChange } from './events'
 import { resolvePendingUploads } from './pendingUploads'
 
@@ -74,7 +74,7 @@ const MIGRATION_KEY = 'fleetgo.migrations'
  * - roles-v1: แบ่งสิทธิ์ 3 ระดับ — แอดมินตัวอย่างเดิม (วรรณา) เป็นผู้ดูแล และเพิ่มแอดมินตัวอย่าง (ปิยะ)
  * - car-photos-v1: ใส่รูปรถตัวอย่างให้รถชุดเริ่มต้นที่ยังไม่มีรูป และปรับสีให้ตรงรูป (ถ้ายังเป็นค่าเดิม)
  */
-const MIGRATIONS = ['car-photos-v1', 'no-buffer-v1', 'branches-v1', 'branches-v2', 'trip-details-v1', 'overdue-demo-v1', 'roles-v1', 'notifications-v1']
+const MIGRATIONS = ['car-photos-v1', 'no-buffer-v1', 'branches-v1', 'branches-v2', 'trip-details-v1', 'overdue-demo-v1', 'roles-v1', 'notifications-v1', 'transmission-v1']
 
 /** กล่องแจ้งเตือนเดิม (localStorage) — ย้ายเข้าตาราง notifications ครั้งเดียว */
 const LEGACY_OUTBOX_KEY = 'fleetgo.outbox'
@@ -171,6 +171,12 @@ function migrate(db: Seed): boolean {
       // กล่องเดิมเสีย — ข้ามได้ (เป็นข้อมูลทดสอบ)
     }
     done.push('notifications-v1')
+    changed = true
+  }
+  if (!done.includes('transmission-v1')) {
+    // รถตัวอย่างได้ประเภทเกียร์ · รถที่แอดมินเพิ่มเองคงเป็น "ยังไม่ระบุ" จนกว่าจะแก้ในแท็บรถ
+    for (const car of db.cars) if (car.transmission === undefined && SEED_CAR_GEAR[car.id]) car.transmission = SEED_CAR_GEAR[car.id]
+    done.push('transmission-v1')
     changed = true
   }
   if (changed) localStorage.setItem(MIGRATION_KEY, JSON.stringify(done))

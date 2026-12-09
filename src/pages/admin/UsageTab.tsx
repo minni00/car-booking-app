@@ -1,11 +1,11 @@
-import { ArrowLeftRight, ImageIcon, MapPin } from 'lucide-react'
+import { AlarmClock, ArrowLeftRight, Ban, ImageIcon, MapPin } from 'lucide-react'
 import { useState } from 'react'
-import { BOOKING_STATUS_LABEL, BookingStatusBadge } from '../../components/StatusBadge'
+import { BOOKING_STATUS_LABEL, BookingStatusBadge, pickupNote } from '../../components/StatusBadge'
 import { TripDetails } from '../../components/TripDetails'
 import { Button, Field, Input, Loading, Modal, Plate, Segmented, Select, Stat } from '../../components/ui'
 import { ticketService } from '../../services/ticketService'
 import { DeptReport } from './DeptReport'
-import { addDays, fmtDateTime, fmtDuration, parseDateKey, toDateKey } from '../../lib/date'
+import { addDays, fmtDateShort, fmtDuration, fmtTime, parseDateKey, toDateKey } from '../../lib/date'
 import { downloadCSV } from '../../lib/download'
 import { cn, fmtBaht, fmtKm } from '../../lib/format'
 import { useQuery } from '../../lib/useQuery'
@@ -17,8 +17,10 @@ import { fuelLogs, fuelMethods, fuelSummary, fuelTotal } from '../../lib/fuel'
 import { expenseTotal } from '../../lib/expense'
 import { hasCoords } from '../../types'
 import { useBranchScope } from './branchScope'
+import { CancelBookingModal } from './CancelBookingModal'
 import { ChangeCarModal } from './ChangeCarModal'
-import { overdueMs } from '../../services/overdueRules'
+import { fmtOverdue, isInUse, overdueMs, pickupState, type PickupState } from '../../services/overdueRules'
+import { settingsService } from '../../services/settingsService'
 import { ExportButton, ExportPreviewModal, MobileCard, Table, Td } from './shared'
 
 /** วันเวลาเต็มสำหรับไฟล์ส่งออก เช่น 26/11/2569 15:00 */
@@ -75,6 +77,30 @@ function TripCounts({ b }: { b: Booking }) {
   )
 }
 
+/** เวลาจอง เช่น "14:00–16:00 น." · ข้ามวัน "14:00 – ศ. 11 ธ.ค. 09:00 น." */
+const bookedTime = (b: Booking) => (toDateKey(b.start) === toDateKey(b.end) ? `${fmtTime(b.start)}–${fmtTime(b.end)} น.` : `${fmtTime(b.start)} – ${fmtDateShort(b.end)} ${fmtTime(b.end)} น.`)
+
+/** เวลาใช้จริง เช่น "ใช้จริง 08:47–16:45" · ยังไม่คืน "เริ่มใช้ 08:47" (สถานะบอกว่ากำลังใช้/เกินเวลา) · ยังไม่เริ่ม = null */
+const actualTime = (b: Booking) => {
+  if (!b.actualStart) return null
+  if (!b.actualEnd) return `เริ่มใช้ ${fmtTime(b.actualStart)}`
+  const end = toDateKey(b.actualEnd) === toDateKey(b.actualStart) ? fmtTime(b.actualEnd) : `${fmtDateShort(b.actualEnd)} ${fmtTime(b.actualEnd)}`
+  return `ใช้จริง ${fmtTime(b.actualStart)}–${end}`
+}
+
+/** ข้อความใต้สถานะ: เกินเวลาเท่าไร · กำหนดคืน · นับถอยหลังรับรถ · คืนช้า · เหตุผลยกเลิก */
+function statusNote(b: Booking, pickup?: PickupState | null): { text: string; tone: string } | null {
+  if (isInUse(b)) {
+    const late = overdueMs(b)
+    return late > 0 ? { text: `เกิน ${fmtOverdue(late)}`, tone: 'text-red-700' } : { text: `คืน ${fmtTime(b.end)} น.`, tone: 'text-muted' }
+  }
+  // มุมมองแอดมิน (สั้น ให้พอดีคอลัมน์): ถึงเวลาแล้วยังไม่มารับ → นับถอยหลังก่อนปล่อยคิว · รอคันก่อนคืน
+  if (pickup) return { text: pickup.kind === 'due' ? (pickup.msLeft > 0 ? `ปล่อยคิวใน ${fmtOverdue(pickup.msLeft + 60_000 - 1)}` : 'กำลังปล่อยคิว') : 'คนก่อนหน้ายังไม่คืน', tone: 'text-amber-700' }
+  if (b.status === 'completed' && overdueMs(b) > 0) return { text: `คืนเกินกำหนด ${fmtOverdue(overdueMs(b))}`, tone: 'text-red-700' }
+  if (b.status === 'cancelled' && b.cancelReason) return { text: b.cancelReason, tone: 'text-muted' }
+  return null
+}
+
 /** ระยะทางของรายการ (กม.) ถ้ามีเลขไมล์ครบ */
 const distanceOf = (b: Booking) => (b.startMileage != null && b.endMileage != null ? Math.max(0, b.endMileage - b.startMileage) : null)
 
@@ -90,18 +116,23 @@ export function UsageTab() {
   const [detail, setDetail] = useState<Booking | null>(null)
   // เปลี่ยนรถได้เฉพาะการจองที่ยังไม่เริ่มใช้รถ (เลขไมล์/รูปของรายการที่เริ่มแล้วผูกกับรถคันเดิม)
   const [changing, setChanging] = useState<Booking | null>(null)
+  // ยกเลิกได้เฉพาะการจองที่ยังไม่เริ่มใช้รถ (กติกาเดียวกับผู้จอง) → แจ้งผู้จอง/ผู้ขับในแอป
+  const [cancelling, setCancelling] = useState<Booking | null>(null)
   /** รายการใช้รถ / สรุปตามแผนก (ฝ่ายบัญชี) */
   const [view, setView] = useState<'list' | 'dept'>('list')
 
   // ดึงเฉพาะช่วงวันที่ที่เลือกจากฐานข้อมูล — ไม่โหลดประวัติทั้งหมด (ข้อมูลไม่โตตามอายุระบบ ไม่กินโควตาฐานข้อมูลตอนเปิดรายงาน)
   const { data, loading } = useQuery(async () => {
     const range = { startAfter: parseDateKey(from).toISOString(), startBefore: new Date(parseDateKey(to).getTime() + 86_400_000).toISOString() }
-    const [bookings, cars, users, tickets] = await Promise.all([bookingService.list(range), carService.listAll(), userService.list(), ticketService.list()])
-    return { bookings, cars, users, tickets }
+    const [bookings, cars, users, tickets, settings] = await Promise.all([bookingService.list(range), carService.listAll(), userService.list(), ticketService.list(), settingsService.get()])
+    // คิวที่ถึงเวลารับรถแล้วแต่ยังไม่เริ่ม → สถานะ "ถึงเวลารับรถ / รอรถคืน" (แอดมินเห็นก่อนหลุดคิว)
+    const pickupCtx = await bookingService.pickupContext(bookings)
+    return { bookings, cars, users, tickets, noShowMinutes: settings.noShowMinutes, pickupCtx }
   }, [from, to])
 
   if (loading || !data) return <Loading />
   const { users } = data
+  const pickupOf = (b: Booking) => pickupState(b, data.pickupCtx, data.noShowMinutes)
   const cars = scopeCars(data.cars)
   const bookings = scopeByCar(data.bookings, cars)
   // รถที่เลือกไว้ไม่อยู่ในสาขาปัจจุบัน → ทุกคัน
@@ -181,7 +212,12 @@ export function UsageTab() {
   const exportExcel = () => setExportOpen(true)
   const confirmExport = () => downloadCSV(exportFilename, exportHeaders, exportRows)
 
-  const usedTime = (b: Booking) => (b.actualStart ? `${fmtDateTime(b.actualStart)}${b.actualEnd ? ` – ${fmtDateTime(b.actualEnd)}` : ' (กำลังใช้)'}` : `จอง ${fmtDateTime(b.start)}`)
+  // แผนกผู้ขับ · จองแทน (ผู้จองไม่ใช่ผู้ขับ)
+  const whoLine = (b: Booking) => {
+    const booker = b.bookedById !== b.driverId ? userOf(b.bookedById) : undefined
+    return [userOf(b.driverId)?.department, booker && `จองแทนโดย ${booker.name}`].filter(Boolean).join(' · ')
+  }
+
 
   return (
     <div>
@@ -270,25 +306,36 @@ export function UsageTab() {
       </div>
 
       <Table
-        head={['เวลาใช้รถ', 'รถ', 'ผู้ขับ / วัตถุประสงค์', 'ไมล์ / ระยะทาง', 'ค่าใช้จ่าย', 'สถานะ', '']}
+        head={['เวลาใช้รถ', 'รถ', 'ผู้ขับ / วัตถุประสงค์', 'ระยะทาง', 'ค่าใช้จ่าย', 'สถานะ', '']}
         empty={!rows.length}
         mobile={rows.map((b) => {
           const car = carOf(b.carId)
           const driver = userOf(b.driverId)
           const km = distanceOf(b)
+          const note = statusNote(b, pickupOf(b))
           return (
             <MobileCard key={b.id} className="p-0">
               {/* แตะทั้งการ์ด = ดูรายละเอียดและรูป */}
               <button type="button" onClick={() => setDetail(b)} className="block w-full px-4 py-3.5 text-left active:bg-paper/70">
                 <div className="flex items-start justify-between gap-3">
-                  <p className="line-clamp-2 min-w-0 leading-snug font-semibold break-words">{driver?.name ?? '—'}</p>
-                  <BookingStatusBadge status={b.status} />
+                  <div className="min-w-0">
+                    <p className="line-clamp-2 leading-snug font-semibold break-words">{driver?.name ?? '—'}</p>
+                    <p className="text-[12px] leading-snug text-muted">{whoLine(b)}</p>
+                  </div>
+                  <div className="flex shrink-0 flex-col items-end gap-0.5">
+                    <BookingStatusBadge status={b.status} pickup={pickupOf(b)} />
+                    {note && <span className={cn('max-w-[10rem] truncate text-right text-[12px] font-medium', note.tone)}>{note.text}</span>}
+                  </div>
                 </div>
-                <p className="line-clamp-2 text-[13px] break-words text-muted">{b.purpose}</p>
+                <p className="mt-1 line-clamp-2 text-[13px] break-words">{b.purpose}</p>
                 <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-muted">
                   {car && <Plate plate={car.plate} size="sm" />}
-                  <span className="num">{usedTime(b)}</span>
+                  {car && <span className="min-w-0 truncate">{car.brand} {car.model}</span>}
                 </div>
+                <p className="num mt-1 text-[12.5px]">
+                  <span className="font-medium">{fmtDateShort(b.start)} · {bookedTime(b)}</span>
+                  {actualTime(b) && <span className="text-muted"> · {actualTime(b)}</span>}
+                </p>
                 {(km != null || fuelLogs(b).length > 0 || hasIssue(b) || pointCount(b) > 0 || photoCount(b) > 0) && (
                   <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px]">
                     {km != null && <span className="num font-medium">{fmtKm(km)}</span>}
@@ -299,9 +346,12 @@ export function UsageTab() {
                 )}
               </button>
               {b.status === 'upcoming' && (
-                <div className="border-t border-line px-4 py-2">
+                <div className="flex items-center justify-between border-t border-line px-4 py-2">
                   <Button size="sm" variant="ghost" icon={ArrowLeftRight} onClick={() => setChanging(b)} className="-ml-2 text-brand">
                     เปลี่ยนรถ
+                  </Button>
+                  <Button size="sm" variant="ghost" icon={Ban} onClick={() => setCancelling(b)} className="-mr-2 text-red-700">
+                    ยกเลิกการจอง
                   </Button>
                 </div>
               )}
@@ -313,13 +363,23 @@ export function UsageTab() {
           const car = carOf(b.carId)
           const driver = userOf(b.driverId)
           const km = distanceOf(b)
+          const note = statusNote(b, pickupOf(b))
           return (
             <tr key={b.id}>
-              <Td className="text-[13px]">{usedTime(b)}</Td>
-              <Td>{car && <Plate plate={car.plate} size="sm" />}</Td>
-              <Td className="min-w-[200px]">
+              {/* เวลาจอง (วัน + ช่วงเวลา) · เวลาใช้จริงบรรทัดรอง */}
+              <Td className="text-[13px] whitespace-nowrap">
+                <p className="font-medium">{fmtDateShort(b.start)}</p>
+                <p className="num">{bookedTime(b)}</p>
+                {actualTime(b) && <p className="num text-xs text-muted">{actualTime(b)}</p>}
+              </Td>
+              <Td className="w-[112px] max-w-[112px]">
+                {car && <Plate plate={car.plate} size="sm" />}
+                {car && <p className="mt-1 text-xs leading-snug break-words text-muted">{car.brand} {car.model}</p>}
+              </Td>
+              <Td className="min-w-[170px]">
                 <p className="font-medium">{driver?.name ?? '—'}</p>
-                <p className="line-clamp-2 text-xs text-muted">{b.purpose}</p>
+                <p className="text-xs text-muted">{whoLine(b)}</p>
+                <p className="mt-0.5 line-clamp-2 text-xs">{b.purpose}</p>
                 <div className="mt-1"><TripCounts b={b} /></div>
                 {hasIssue(b) && (
                   <div className="mt-1 text-xs">
@@ -329,20 +389,29 @@ export function UsageTab() {
                 )}
               </Td>
               <Td className="num whitespace-nowrap">
-                {b.startMileage != null ? `${b.startMileage.toLocaleString('th-TH')} → ${b.endMileage?.toLocaleString('th-TH') ?? '…'}` : '—'}
-                {km != null && <span className="block text-xs text-muted">{fmtKm(km)}</span>}
+                {/* ระยะทางเป็นตัวหลัก · เลขไมล์เริ่ม→คืน ตัวเล็กบรรทัดรอง */}
+                {km != null ? <span className="font-medium">{fmtKm(km)}</span> : b.startMileage != null ? <span className="text-muted">กำลังใช้</span> : '—'}
+                {b.startMileage != null && <span className="block text-xs text-muted">{b.startMileage.toLocaleString('th-TH')}→{b.endMileage?.toLocaleString('th-TH') ?? '…'}</span>}
               </Td>
               <Td className="whitespace-nowrap">
                 {fuelLogs(b).length ? <>น้ำมัน <span className="num">{fmtBaht(fuelTotal(b))}</span></> : b.fuelMethod === 'none' ? 'ไม่ได้เติม' : '—'}
-                {expenseTotal(b) > 0 && <span className="num block text-xs text-muted">ทางด่วน/ที่จอด {fmtBaht(expenseTotal(b))}</span>}
+                {expenseTotal(b) > 0 && <span className="num block text-xs text-muted">ทางด่วน/จอด {fmtBaht(expenseTotal(b))}</span>}
               </Td>
-              <Td className="whitespace-nowrap"><BookingStatusBadge status={b.status} /></Td>
+              <Td className="whitespace-nowrap">
+                <BookingStatusBadge status={b.status} pickup={pickupOf(b)} />
+                {note && <p className={cn('mt-1 max-w-[150px] truncate text-xs font-medium', note.tone)} title={note.text}>{note.text}</p>}
+              </Td>
               <Td className="w-px pl-2 text-right whitespace-nowrap">
-                <div className="flex items-center justify-end gap-1.5">
+                {/* คิวที่ยังไม่เริ่ม: เปลี่ยนรถ · ยกเลิก (แถวบน) + รายละเอียด (แถวล่าง) — คอลัมน์ไม่กว้างขึ้น ตารางยังพอดีจอ */}
+                <div className="flex flex-col items-end gap-1.5">
                   {b.status === 'upcoming' && (
-                    <Button size="sm" variant="secondary" icon={ArrowLeftRight} onClick={() => setChanging(b)}>
-                      เปลี่ยนรถ
+                  <div className="flex items-center gap-1.5">
+                    {/* จอไม่กว้างมาก: เหลือไอคอน (ชื่อปุ่มยังอ่านได้ด้วย title / screen reader) — ตารางพอดี ปุ่มที่ตรึงขวาไม่ทับคอลัมน์สถานะ */}
+                    <Button size="sm" variant="secondary" icon={ArrowLeftRight} onClick={() => setChanging(b)} title="เปลี่ยนรถ" className="max-2xl:gap-0">
+                      <span className="max-2xl:sr-only">เปลี่ยนรถ</span>
                     </Button>
+                    <Button size="sm" variant="secondary" icon={Ban} onClick={() => setCancelling(b)} title="ยกเลิกการจอง" aria-label="ยกเลิกการจอง" className="gap-0 text-red-700" />
+                  </div>
                   )}
                   <Button size="sm" variant="secondary" onClick={() => setDetail(b)}>รายละเอียด</Button>
                 </div>
@@ -353,9 +422,10 @@ export function UsageTab() {
       </Table>
       </>}
       <Modal open={!!detail} onClose={() => setDetail(null)} title="รายละเอียดการใช้รถ" size="lg">
-        {detail && <UsageDetail booking={detail} car={carOf(detail.carId)} driver={userOf(detail.driverId)} usedTime={usedTime(detail)} />}
+        {detail && <UsageDetail booking={detail} car={carOf(detail.carId)} driver={userOf(detail.driverId)} pickup={pickupOf(detail)} />}
       </Modal>
       {changing && <ChangeCarModal booking={changing} cars={cars} onClose={() => setChanging(null)} />}
+      {cancelling && <CancelBookingModal booking={cancelling} car={carOf(cancelling.carId)} booker={userOf(cancelling.bookedById)} driver={userOf(cancelling.driverId)} onClose={() => setCancelling(null)} />}
       <ExportPreviewModal
         open={exportOpen}
         onClose={() => setExportOpen(false)}
@@ -369,8 +439,17 @@ export function UsageTab() {
 }
 
 /** รายละเอียดการใช้รถ 1 รายการ (ในหน้าต่าง) */
-function UsageDetail({ booking: b, car, driver, usedTime }: { booking: Booking; car?: Car; driver?: User; usedTime: string }) {
+function UsageDetail({ booking: b, car, driver, pickup }: { booking: Booking; car?: Car; driver?: User; pickup?: PickupState | null }) {
   const km = distanceOf(b)
+  const late = overdueMs(b)
+  const inUse = isInUse(b)
+  const extended = b.extensions?.some((x) => x.status === 'approved')
+  // เวลาใช้จริง: เริ่ม–คืน (+ ระยะเวลา) · ยังไม่คืน · ยังไม่เริ่ม
+  const actual = b.actualStart
+    ? b.actualEnd
+      ? `${fmtDateShort(b.actualStart)} · ${fmtTime(b.actualStart)}–${toDateKey(b.actualEnd) === toDateKey(b.actualStart) ? '' : `${fmtDateShort(b.actualEnd)} `}${fmtTime(b.actualEnd)} น.`
+      : `${fmtDateShort(b.actualStart)} · เริ่ม ${fmtTime(b.actualStart)} น. · ยังไม่คืนรถ`
+    : b.status === 'upcoming' ? 'ยังไม่เริ่มใช้รถ' : '—'
   const meta = [car ? `${car.brand} ${car.model}` : '', km != null ? fmtKm(km) : '', fuelLogs(b).length ? `น้ำมัน ${fuelSummary(b)}` : ''].filter(Boolean).join(' · ')
   return (
     <div>
@@ -379,13 +458,38 @@ function UsageDetail({ booking: b, car, driver, usedTime }: { booking: Booking; 
           <p className="font-semibold break-words">
             {driver?.name ?? '—'} <span className="font-normal text-muted">· {b.purpose}</span>
           </p>
-          <p className="mt-0.5 text-[13px] text-muted">{usedTime}</p>
           {meta && <p className="mt-0.5 text-[13px] text-muted">{meta}</p>}
+          {pickup && <p className="mt-0.5 text-[13px] font-medium text-amber-700">{pickupNote(pickup)}</p>}
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {car && <Plate plate={car.plate} size="sm" />}
-          <BookingStatusBadge status={b.status} />
+          <BookingStatusBadge status={b.status} pickup={pickup} />
         </div>
+        {/* เวลาที่จอง · เวลาใช้จริง */}
+        <dl className="grid w-full gap-px overflow-hidden rounded-xl border border-line bg-line text-sm sm:grid-cols-2">
+          <div className="bg-white px-3.5 py-2.5">
+            <dt className="text-[12px] text-muted">เวลาที่จอง</dt>
+            <dd className="num mt-0.5 font-medium">{fmtDateShort(b.start)} · {bookedTime(b)}</dd>
+            {extended && <dd className="text-[12px] text-muted">รวมเวลาที่ขยายแล้ว</dd>}
+          </div>
+          <div className="bg-white px-3.5 py-2.5">
+            <dt className="text-[12px] text-muted">เวลาใช้จริง</dt>
+            <dd className={cn('num mt-0.5 font-medium', !b.actualStart && 'text-muted')}>{actual}</dd>
+            {b.actualStart && b.actualEnd && <dd className="text-[12px] text-muted">ใช้ไป {fmtDuration(new Date(b.actualEnd).getTime() - new Date(b.actualStart).getTime())}</dd>}
+          </div>
+        </dl>
+        {/* คืนเกินกำหนด / ยังไม่คืนรถทั้งที่เลยเวลา */}
+        {late > 0 && (
+          <div className="flex w-full items-start gap-3 rounded-xl bg-red-50 px-3.5 py-3 text-red-800">
+            <AlarmClock className="mt-0.5 size-5 shrink-0 text-red-600" strokeWidth={1.9} />
+            <div className="min-w-0 text-sm">
+              <p className="font-semibold">{inUse ? `เกินกำหนดคืน ${fmtOverdue(late)} · ยังไม่คืนรถ` : `คืนเกินกำหนด ${fmtOverdue(late)}`}</p>
+              <p className="num mt-0.5 text-red-800/80">
+                กำหนดคืน {fmtTime(b.end)} น.{b.actualEnd && <> · คืนจริง {toDateKey(b.actualEnd) === toDateKey(b.end) ? '' : `${fmtDateShort(b.actualEnd)} `}{fmtTime(b.actualEnd)} น.</>}
+              </p>
+            </div>
+          </div>
+        )}
       </div>
       <TripDetails booking={b} />
     </div>

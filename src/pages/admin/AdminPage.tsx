@@ -1,5 +1,6 @@
 import { Building2, CarFront, ClipboardList, FileClock, Menu, PanelLeftClose, PanelLeftOpen, Receipt, Settings2, Users, Wrench, X, type LucideIcon } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { SCROLL_AREA_ID } from '../../components/AppShell'
 import { LinkButton } from '../../components/ui'
 import { useAuth } from '../../context/AuthContext'
 import { cn } from '../../lib/format'
@@ -133,6 +134,55 @@ export default function AdminPage() {
     }
   })
 
+  // มือถือ (แบบ Facebook): หัวข้อพ้นจอแล้ว แถบเมนูเลื่อนตามนิ้ว — เลื่อนขึ้นค่อย ๆ โผล่ · เลื่อนลงค่อย ๆ หลบ · ปล่อยนิ้วแล้วดีดให้โผล่เต็มหรือหลบเต็ม
+  const headerRef = useRef<HTMLElement>(null)
+  const barRef = useRef<HTMLDivElement>(null)
+  const [peek, setPeek] = useState(false)
+  useEffect(() => {
+    const el = document.getElementById(SCROLL_AREA_ID)
+    const bar = barRef.current
+    if (!el || !bar) return
+    const H = bar.offsetHeight || 48
+    let last = el.scrollTop
+    let hide = H // 0 = โผล่เต็ม · H = หลบเต็ม
+    let settle = 0
+    let dir = 0 // ทิศล่าสุด: ลบ = เลื่อนขึ้น
+    const apply = (animate: boolean) => {
+      bar.style.transition = animate ? 'transform 180ms ease-out, opacity 180ms ease-out' : 'none'
+      bar.style.transform = `translateY(${-hide}px)`
+      // จางตามระยะที่หลบ — หลบเต็มแล้วมองไม่เห็นเลย (ไม่เหลือเงา/ขอบค้างใต้หัวแอป)
+      bar.style.opacity = String(1 - hide / H)
+      bar.style.pointerEvents = hide >= H ? 'none' : ''
+      setPeek(hide < H)
+    }
+    const onScroll = () => {
+      const y = el.scrollTop
+      const d = y - last
+      last = y
+      window.clearTimeout(settle)
+      // เห็นหัวข้อจริง (ปุ่มเมนูหลัก) แม้แค่ขอบ → แถบหายทันที ไม่ขึ้นซ้อนกันสองชุด
+      const header = headerRef.current
+      if (!header || header.getBoundingClientRect().bottom > el.getBoundingClientRect().top) {
+        if (hide !== H) { hide = H; apply(false) }
+        return
+      }
+      if (d) dir = d
+      const next = Math.min(H, Math.max(0, hide + d))
+      if (next !== hide) { hide = next; apply(false) }
+      settle = window.setTimeout(() => {
+        // เลื่อนขึ้นนิดเดียว (≥10px) ก็โผล่เต็ม · เลื่อนลงเกิน 10px ก็หลบเต็ม
+        const snap = dir < 0 ? (H - hide >= 10 ? 0 : H) : hide > 10 ? H : 0
+        if (snap !== hide) { hide = snap; apply(true) }
+      }, 140)
+    }
+    apply(false)
+    el.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      window.clearTimeout(settle)
+      el.removeEventListener('scroll', onScroll)
+    }
+  }, [])
+
   const toggleSidebar = () => {
     const next = !collapsed
     setCollapsed(next)
@@ -162,8 +212,23 @@ export default function AdminPage() {
 
   return (
     <BranchScopeProvider>
+      {/* มือถือ: แถบเมนูลอย (ไม่กินพื้นที่ — สูง 0 วางบนสุดของหน้า จึงติดขอบบนตลอด ไม่ลอยกลางจอ) */}
+      <div className="sticky top-0 z-30 -mx-4 h-0 sm:hidden">
+        <div
+          ref={barRef}
+          inert={!peek}
+          aria-hidden={!peek}
+          className="flex h-12 items-center border-b border-line/70 bg-white px-2 shadow-[0_4px_16px_rgba(11,31,58,0.06)] will-change-transform"
+        >
+          <button type="button" onClick={() => setDrawerOpen(true)} className="flex h-11 min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2 text-left active:bg-paper" aria-label="เปิดเมนูแอดมิน" aria-controls="admin-drawer">
+            <Menu className="size-5 shrink-0" strokeWidth={1.75} />
+            <span className="min-w-0 truncate text-[15px] leading-[1.6] font-semibold">{current.label}</span>
+          </button>
+        </div>
+      </div>
+
       {/* หัวข้อ: มือถือเล็กลง (24px) / iPad+ ใช้ขนาดเดียวกับ PageHeader */}
-      <header className="mb-4 flex flex-col gap-3 md:mb-8 md:flex-row md:items-end md:justify-between md:gap-6">
+      <header ref={headerRef} className="mb-4 flex flex-col gap-3 md:mb-8 md:flex-row md:items-end md:justify-between md:gap-6">
         <div className="flex min-w-0 items-center gap-2">
           {/* มือถือ: ปุ่มเปิดเมนู */}
           <button

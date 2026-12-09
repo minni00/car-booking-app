@@ -1,4 +1,5 @@
 import { Loader2, X, type LucideIcon } from 'lucide-react'
+import { createPortal } from 'react-dom'
 import {
   useEffect,
   type ButtonHTMLAttributes,
@@ -222,10 +223,12 @@ export function Modal({ open, onClose, title, children, footer, size = 'md' }: {
 
   if (!open) return null
   // ทุกขนาดจอ: หน้าต่างอยู่กลางจอ (แบบเว็บคอม) — มือถือเว้นขอบ 12px
-  return (
+  // overflow-clip (ไม่ใช่ hidden): กันเบราว์เซอร์เลื่อนกรอบหน้าต่างเองตอนโฟกัสช่องเลือกไฟล์ที่ซ่อนไว้ — เดิมหัว/ปุ่มด้านล่างเลื่อนขึ้นแล้วเลื่อนกลับไม่ได้
+  // createPortal → body: หน้าต่างที่เปิดจากในตาราง (เช่น ปุ่มลบในคอลัมน์ที่ตรึงขวา) ไม่ถูกแถวอื่นทับ และไม่รับรูปแบบตัวอักษร/ตัดบรรทัดของช่องตาราง
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] md:p-6" role="dialog" aria-modal="true">
       <div className="absolute inset-0 bg-ink/30 backdrop-blur-[2px]" onClick={onClose} />
-      <div className={cn('relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-2xl border border-line bg-white shadow-[0_20px_60px_rgba(11,31,58,0.18)] md:rounded-xl', size === 'lg' ? 'max-w-3xl' : 'max-w-lg')}>
+      <div className={cn('relative flex max-h-[92dvh] w-full flex-col overflow-clip rounded-2xl border border-line bg-white shadow-[0_20px_60px_rgba(11,31,58,0.18)] md:rounded-xl', size === 'lg' ? 'max-w-3xl' : 'max-w-lg')}>
         <div className="flex items-center justify-between gap-3 px-5 pt-4 pb-3">
           <h2 className="text-lg font-semibold">{title}</h2>
           <button type="button" onClick={onClose} className="-mr-2 grid size-9 place-items-center rounded-md text-muted hover:bg-paper hover:text-ink" aria-label="ปิด">
@@ -235,7 +238,8 @@ export function Modal({ open, onClose, title, children, footer, size = 'md' }: {
         <div className="overflow-y-auto overscroll-contain border-t border-line px-5 py-5">{children}</div>
         {footer && <div className="flex flex-col-reverse gap-2 border-t border-line px-5 py-3 sm:flex-row sm:justify-end">{footer}</div>}
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }
 

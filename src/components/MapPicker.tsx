@@ -49,8 +49,9 @@ export default function MapPicker({ value, onChange, searchable = true, gpsLabel
     const map = L.map(containerRef.current, { zoomControl: true, attributionControl: true }).setView(BANGKOK, 12)
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors',
     }).addTo(map)
+    map.attributionControl.setPrefix(false)
     map.on('click', (e: L.LeafletMouseEvent) => {
       onChangeRef.current({ lat: roundCoord(e.latlng.lat), lng: roundCoord(e.latlng.lng), label: `ปักหมุด ${e.latlng.lat.toFixed(5)}, ${e.latlng.lng.toFixed(5)}` })
     })

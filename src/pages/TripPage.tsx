@@ -1,4 +1,4 @@
-import { AlarmClock, ArrowLeft, CalendarArrowDown, Check, ExternalLink, Flag, KeyRound, MapPin, ParkingSquare, Phone, PhoneCall, Play, TimerReset, TriangleAlert, Wrench } from 'lucide-react'
+import { AlarmClock, ArrowLeft, Check, Clock, ExternalLink, Flag, KeyRound, MapPin, Phone, PhoneCall, Play, TimerReset, TriangleAlert, Wrench } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { MultiPhotoInput, PhotoInput, PhotoSlots } from '../components/Attachments'
 import { FuelLogList, FuelLogPanel } from '../components/FuelLogPanel'
@@ -13,20 +13,22 @@ import { Badge, Button, Card, CardHeader, ErrorText, Field, InfoRow, Input, Link
 import { LoadFailed } from '../components/LoadErrorBar'
 import { useCurrentUser } from '../context/AuthContext'
 import { addMinutes, fmtDate, fmtDuration, fmtRange, fmtTime } from '../lib/date'
-import { downloadICS } from '../lib/download'
 import { getCurrentPosition } from '../lib/geo'
 import { cn, fmtBaht, fmtKm } from '../lib/format'
 import { fuelLogs, fuelSummary, fuelWord } from '../lib/fuel'
 import { useQuery } from '../lib/useQuery'
 import { Link, useLocation } from '../router'
 import { bookingService, distanceOf } from '../services/bookingService'
-import { carName, carService } from '../services/carService'
-import { fmtBangkok, fmtOverdue, isInUse, OVERDUE_DEFAULTS, overdueMs } from '../services/overdueRules'
+import { carName, carService, carSpot, gearLabel } from '../services/carService'
+import { fmtBangkok, fmtOverdue, isInUse, OVERDUE_DEFAULTS, overdueMs, pickupState, type PickupState } from '../services/overdueRules'
+import { PICKUP_LABEL, pickupNote } from '../components/StatusBadge'
 import { fleetContact, settingsService } from '../services/settingsService'
 import { userService } from '../services/userService'
 import type { Attachment, Booking, BookingStatus, Car, Destination, GeoPoint, Settings, TripIssue, User } from '../types'
 import { hasCoords } from '../types'
 import { CarWaitNotice } from '../components/CarWaitNotice'
+import { CarUnavailableNotice } from '../components/CarUnavailableNotice'
+import { TicketPanel } from '../components/TicketPanel'
 
 const STEPS = ['เริ่มใช้รถ', 'ระหว่างขับขี่', 'คืนรถ'] as const
 
@@ -40,8 +42,8 @@ export function TripPage({ bookingId }: { bookingId: string }) {
   const { data, loading, error } = useQuery(async () => {
     const booking = await bookingService.get(bookingId)
     if (!booking) return null
-    const [car, driver, users, settings] = await Promise.all([carService.get(booking.carId), userService.get(booking.driverId), userService.list(), settingsService.get()])
-    return { booking, car, driver, users, settings }
+    const [car, driver, users, settings, pickupCtx] = await Promise.all([carService.get(booking.carId), userService.get(booking.driverId), userService.list(), settingsService.get(), bookingService.pickupContext([booking])])
+    return { booking, car, driver, users, settings, pickupCtx }
   }, [bookingId])
 
   if (loading) return <Loading />
@@ -61,13 +63,16 @@ export function TripPage({ bookingId }: { bookingId: string }) {
         <ArrowLeft className="size-4" /> การจองของฉัน
       </Link>
 
-      <TripHeader booking={booking} car={car} ret={ret} />
+      <TripHeader booking={booking} car={car} ret={ret} pickup={pickupState(booking, data.pickupCtx, data.settings.noShowMinutes)} />
 
       {(booking.status === 'upcoming' || isInUse(booking)) && <Stepper step={step} />}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start lg:gap-6">
         <div className="min-w-0 space-y-5 lg:col-span-7 xl:col-span-8">
-          {booking.status === 'upcoming' ? (
+          {booking.status === 'upcoming' && car.status === 'maintenance' ? (
+            // รถถูกปิดซ่อมหลังจอง → ไม่แสดงขั้นตอนเริ่มใช้รถ
+            <CarUnavailableNotice booking={booking} car={car} />
+          ) : booking.status === 'upcoming' ? (
             <StartStep booking={booking} car={car} driver={driver ?? undefined} />
           ) : isInUse(booking) && !returning ? (
             <DrivingStep booking={booking} car={car} adminPhone={contact?.phone} reminderMs={reminderMs} onReturn={() => setReturning(true)} />
@@ -76,6 +81,8 @@ export function TripPage({ bookingId }: { bookingId: string }) {
           ) : booking.status === 'completed' ? (
             <>
               <TripSummary booking={booking} ret={ret} />
+              {/* ใบสั่งที่มาถึงทีหลัง (เช่น ส่งทางไปรษณีย์) บันทึกหลังคืนรถได้ */}
+              <TicketPanel booking={booking} car={car} />
               <TripRoute booking={booking} />
               <TripEvidence booking={booking} />
             </>
@@ -118,7 +125,7 @@ const USAGE: Record<BookingStatus, [string, Tone]> = {
   overdue: ['กำลังใช้รถ', 'brand'],
   completed: ['ใช้งานเสร็จสิ้น', 'green'],
   cancelled: ['ยกเลิกการจอง', 'neutral'],
-  no_show: ['ไม่มาใช้รถ (No-Show)', 'red'],
+  no_show: ['ไม่มารับรถ (No-Show)', 'red'],
 }
 
 type ReturnKind = 'scheduled' | 'running' | 'due_soon' | 'overdue' | 'on_time' | 'late' | 'none'
@@ -163,13 +170,17 @@ function StatusChip({ tone, label, pulse }: { tone: Tone; label: string; pulse?:
   )
 }
 
-function TripHeader({ booking, car, ret }: { booking: Booking; car: Car; ret: ReturnInfo }) {
-  const [usage, usageTone] = USAGE[booking.status]
+function TripHeader({ booking, car, ret, pickup }: { booking: Booking; car: Car; ret: ReturnInfo; pickup?: PickupState | null }) {
+  // ถึงเวลารับรถแล้วแต่ยังไม่เริ่ม → "ถึงเวลารับรถ" / "รอรถคืน" (แสดงผลอย่างเดียว)
+  const [usage, usageTone]: [string, Tone] = pickup ? [PICKUP_LABEL[pickup.kind], 'amber'] : USAGE[booking.status]
   return (
     <header className="mb-5 md:mb-7 lg:flex lg:items-end lg:justify-between lg:gap-8">
       <div className="min-w-0">
         <h1 className="text-[24px] leading-[1.15] font-semibold tracking-[-0.025em] md:text-[40px]">รายละเอียดการใช้รถ</h1>
         <p className="mt-1 text-muted">{booking.purpose}</p>
+        {/* เวลาที่จอง (เริ่ม–คืน) + นับถอยหลังเมื่อถึงเวลารับรถ */}
+        <p className="mt-2 flex items-center gap-1.5 text-[14px] font-medium text-ink"><Clock className="size-3.5 shrink-0 text-muted" strokeWidth={1.75} /><span className="num">{fmtRange(booking.start, booking.end)} น.</span></p>
+        {pickup && <p className="mt-0.5 pl-5 text-[14px] font-medium text-amber-700">{pickupNote(pickup)}</p>}
       </div>
       {/* มือถือ: ทะเบียน + สถานะ 2 ตัว ในแถวเดียว */}
       <div className="mt-3 flex flex-wrap items-center gap-2 sm:hidden">
@@ -218,7 +229,7 @@ function Stepper({ step }: { step: number }) {
 }
 
 // ---------------- ขั้นที่ 1: เริ่มใช้รถ ----------------
-function StartStep({ booking, car, driver }: { booking: Booking; car: Car; driver?: User }) {
+function StartStep({ booking, car }: { booking: Booking; car: Car; driver?: User }) {
   const toast = useToast()
   const [mileage, setMileage] = useState(String(car.mileage))
   // ตำแหน่งจุดขึ้นรถ (บังคับกด · ดึง GPS ไม่ได้ปักหมุดเองได้)
@@ -252,16 +263,11 @@ function StartStep({ booking, car, driver }: { booking: Booking; car: Car; drive
         icon={Play}
         title="เริ่มใช้รถ"
         subtitle="ทำให้ครบก่อนออกรถ"
-        action={
-          <Button size="sm" variant="ghost" icon={CalendarArrowDown} onClick={() => downloadICS(booking, car, driver)} className="-mr-2 text-brand">
-            เพิ่มลงปฏิทิน
-          </Button>
-        }
       />
       <CarWaitNotice booking={booking} className="mx-5 my-4" />
-      <div className="grid grid-cols-2 gap-3 border-b border-line bg-paper/60 px-5 py-4">
-        <Handover icon={ParkingSquare} label="รถจอดอยู่ที่" value={car.parkingSpot} />
-        <Handover icon={KeyRound} label="รับกุญแจที่" value={car.keyLocation} />
+      {/* จุดจอด + จุดรับกุญแจ เขียนต่อกันบรรทัดเดียว (เหมือนหน้าจองรถ) */}
+      <div className="border-b border-line bg-paper/60 px-5 py-4">
+        <Handover icon={MapPin} label="รถจอดอยู่ที่ · รับกุญแจที่" value={carSpot(car)} />
       </div>
       <div className="divide-y divide-line">
         <Task n={1} title="ตำแหน่งจุดขึ้นรถ" done={!!gps}>
@@ -282,7 +288,7 @@ function StartStep({ booking, car, driver }: { booking: Booking; car: Car; drive
           </div>
         </Task>
         <Task n={4} title="หมายเหตุ" optional done={!!note.trim()}>
-          <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} placeholder="เช่น น้ำมันเหลือครึ่งถัง, รับรถช้าเพราะรอกุญแจ" />
+          <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} placeholder="เช่น น้ำมันเหลือน้อย, รับรถช้าเพราะรอกุญแจ" />
         </Task>
       </div>
       <TaskFooter missing={missing} error={error} note={`เวลาเริ่มจะบันทึกอัตโนมัติ (ตอนนี้ ${fmtTime(new Date())} น.)`}>
@@ -421,6 +427,7 @@ function DrivingStep({ booking, car, adminPhone, reminderMs, onReturn }: { booki
       <StartInfo booking={booking} />
       <FuelLogPanel booking={booking} car={car} />
       <ExpensePanel booking={booking} />
+      <TicketPanel booking={booking} car={car} />
 
       <Card>
         <CardHeader icon={TimerReset} title="ขอขยายเวลาคืนรถ" subtitle="อนุมัติอัตโนมัติหากไม่ชนคิวถัดไป" />
@@ -684,15 +691,18 @@ function ReturnStep({ booking, car, onBack }: { booking: Booking; car: Car; onBa
         <Task n={5} title="ค่าทางด่วน / ที่จอดรถ" optional done={(booking.expenses?.length ?? 0) > 0}>
           <ExpensePanel booking={booking} variant="inline" />
         </Task>
-        <Task n={6} title="สภาพรถหลังใช้" optional done={photos.length > 0 || !!issue}>
+        <Task n={6} title="ใบสั่งจราจร" optional done={false}>
+          <TicketPanel booking={booking} car={car} variant="inline" />
+        </Task>
+        <Task n={7} title="สภาพรถหลังใช้" optional done={photos.length > 0 || !!issue}>
           <div className="space-y-3">
             <PhotoSlots value={photos} onChange={setPhotos} labels={['ด้านหน้า', 'ด้านหลัง']} />
             <IssueReport value={issue} onChange={setIssue} />
           </div>
         </Task>
-        <Task n={7} title={lateReturn ? 'หมายเหตุ · เหตุผลที่คืนเกินเวลา' : 'หมายเหตุ'} optional={!lateReturn} done={!!note.trim()}>
+        <Task n={8} title={lateReturn ? 'หมายเหตุ · เหตุผลที่คืนเกินเวลา' : 'หมายเหตุ'} optional={!lateReturn} done={!!note.trim()}>
           {lateReturn && <p className="mb-2 text-[13px] text-red-700">คืนเกินเวลากำหนด ({fmtTime(booking.end)} น.) กรุณาระบุเหตุผล</p>}
-          <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} placeholder={lateReturn ? 'เช่น รถติดหนักช่วงบางนา, ลูกค้าประชุมเกินเวลา' : 'เช่น เติมน้ำมันเต็มถังแล้ว, ไฟเตือนยางขึ้น'} />
+          <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} placeholder={lateReturn ? 'เช่น รถติดหนักช่วงบางนา, ลูกค้าประชุมเกินเวลา' : 'เช่น น้ำมันใกล้หมด, ไฟเตือนยางขึ้น'} />
         </Task>
       </div>
       <TaskFooter missing={missing} error={error} note="ตรวจของในรถก่อนกดยืนยัน">
@@ -895,7 +905,7 @@ function Handover({ icon: Icon, label, value }: { icon: typeof KeyRound; label: 
   return (
     <div className="border-l-[3px] border-sun pl-3.5">
       <p className="flex items-center gap-1.5 text-[12px] text-muted"><Icon className="size-3.5" strokeWidth={1.75} />{label}</p>
-      <p className="mt-1 text-lg leading-snug font-semibold">{value}</p>
+      {value ? <p className="mt-1 text-base leading-snug font-semibold break-words sm:text-lg">{value}</p> : <p className="mt-1 text-[15px] leading-snug text-muted">ยังไม่ระบุจุดจอด</p>}
     </div>
   )
 }
@@ -1142,6 +1152,7 @@ function CarCard({ booking, car, driverName }: { booking: Booking; car: Car; dri
         <InfoRow label="ผู้ขับขี่" value={driverName} />
         <InfoRow label="เลขไมล์ล่าสุด" value={fmtKm(car.mileage)} />
         <InfoRow label="เชื้อเพลิง" value={car.fuel} />
+        {gearLabel(car) && <InfoRow label="เกียร์" value={gearLabel(car)} />}
         <InfoRow label="เวลาที่จอง" value={<span className="num">{fmtBkkRange(booking.start, booking.end)}</span>} />
         {booking.destination && !isInUse(booking) && <InfoRow label="ปลายทาง" value={booking.destination.label ?? 'ปักหมุดไว้'} />}
       </div>

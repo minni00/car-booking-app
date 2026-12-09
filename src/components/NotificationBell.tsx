@@ -30,6 +30,8 @@ const ICON: Record<EmailKind, LucideIcon> = {
   trip_alert: AlarmClock,
   car_returned: CircleCheck,
   ticket_issued: Receipt,
+  ticket_reported: Receipt,
+  ticket_disputed: Receipt,
   no_show: UserX,
   car_problem: TriangleAlert,
   issue_reported: TriangleAlert,
@@ -219,7 +221,7 @@ export function NotificationBell() {
   const me = user.email.toLowerCase()
   /** แอดมินได้รับในฐานะผู้ดูแล (ไม่ใช่รายการของตัวเอง) */
   const asAdmin = (m: EmailMessage) => isAdmin && (ADMIN_KINDS.has(m.kind) || !m.to.some((e) => e.toLowerCase() === me))
-  const hrefOf = (m: EmailMessage) => (MAINTENANCE_KINDS.has(m.kind) ? '/admin?tab=maintenance' : m.kind === 'ticket_issued' ? '/bookings?tab=tickets' : asAdmin(m) ? '/admin?tab=usage' : `/trip/${m.bookingId}`)
+  const hrefOf = (m: EmailMessage) => (MAINTENANCE_KINDS.has(m.kind) ? '/admin?tab=maintenance' : m.kind === 'ticket_reported' || m.kind === 'ticket_disputed' ? '/admin?tab=tickets' : m.kind === 'ticket_issued' ? '/bookings?tab=tickets' : asAdmin(m) ? '/admin?tab=usage' : `/trip/${m.bookingId}`)
   const ownerOf = (m: EmailMessage) => {
     const name = asAdmin(m) ? data?.owners.get(m.bookingId) : undefined
     // รายละเอียดที่มีชื่ออยู่แล้ว ("โดย ...") ไม่ต้องใส่ซ้ำ

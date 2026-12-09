@@ -22,8 +22,9 @@ export default function TripMap({ points, height = 220, className }: { points: T
     const map = L.map(ref.current, { zoomControl: true, attributionControl: true, scrollWheelZoom: false })
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors',
     }).addTo(map)
+    map.attributionControl.setPrefix(false)
     const lls = points.map(({ point, label, color }) => {
       const ll: L.LatLngTuple = [point.lat, point.lng]
       L.circleMarker(ll, { radius: 9, color: '#ffffff', weight: 3, fillColor: color, fillOpacity: 1 })
