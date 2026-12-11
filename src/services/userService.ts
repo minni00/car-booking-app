@@ -1,4 +1,5 @@
 import type { Role, User } from '../types'
+import { rebaseEdit } from './concurrency'
 import { auditService } from './auditService'
 import { db, newId } from './dataSource'
 import { isStaffRole, isSystemAdminRole } from './roles'
@@ -10,6 +11,11 @@ async function assertCanManage(actorId: string, target: { role: Role } | undefin
   if (isSystemAdminRole(actor?.role)) return
   if (target?.role === 'system_admin') throw new Error('แก้ไขหรือลบผู้ดูแลได้เฉพาะผู้ดูแล')
   if (nextRole === 'system_admin') throw new Error('ตั้งเป็นผู้ดูแลได้เฉพาะผู้ดูแล')
+}
+
+/** ห้ามเปลี่ยนสิทธิ์ของตัวเอง — กันแตะพลาดแล้วหลุดจากหน้าแอดมินทันที (ให้แอดมิน/ผู้ดูแลคนอื่นเปลี่ยนให้) */
+function assertNotSelfRoleChange(actorId: string, targetId: string, currentRole: Role | undefined, nextRole: Role | undefined): void {
+  if (actorId === targetId && nextRole && nextRole !== currentRole) throw new Error('เปลี่ยนสิทธิ์ของตัวเองไม่ได้ ให้แอดมินหรือผู้ดูแลคนอื่นเปลี่ยนให้')
 }
 
 export type UserInput = Pick<User, 'name' | 'email' | 'department' | 'phone' | 'role'> & Partial<Pick<User, 'licenseNo' | 'licenseExpiry'>>
@@ -53,9 +59,11 @@ export const userService = {
     return user
   },
 
-  async update(id: string, patch: Partial<UserInput>, actorId: string): Promise<User> {
+  async update(id: string, patch: Partial<UserInput>, actorId: string, base?: object): Promise<User> {
     const target = await db.get('users', id)
+    patch = rebaseEdit(patch, base, target, 'ข้อมูลผู้ใช้')
     await assertCanManage(actorId, target, patch.role !== target?.role ? patch.role : undefined)
+    assertNotSelfRoleChange(actorId, id, target?.role, patch.role)
     if (patch.email) {
       const dup = await findByEmail(patch.email)
       if (dup && dup.id !== id) throw new Error('อีเมลนี้มีอยู่ในระบบแล้ว')
@@ -101,6 +109,7 @@ export const userService = {
   async setRole(id: string, role: Role, actorId: string): Promise<User> {
     const before = await db.get('users', id)
     await assertCanManage(actorId, before, role)
+    assertNotSelfRoleChange(actorId, id, before?.role, role)
     if (role !== 'system_admin') await ensureAnotherAdmin(id)
     const user = await db.update('users', id, { role })
     await auditService.record('user', 'role', { id, before, after: user })

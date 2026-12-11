@@ -14,6 +14,7 @@ import { userService } from '../../services/userService'
 import { alertMinutes } from '../../services/overdueRules'
 import type { Settings } from '../../types'
 import { ExportButton, ExportPreviewModal } from './shared'
+import { LoadFailed } from '../../components/LoadErrorBar'
 
 /** เวลาที่บวก/ลบนาทีจาก 12:00 (ใช้แสดงตัวอย่าง) */
 const after12 = (min: number) => {
@@ -23,7 +24,7 @@ const after12 = (min: number) => {
 
 export function SettingsTab() {
   const toast = useToast()
-  const { data, loading } = useQuery(() => settingsService.get())
+  const { data, loading, error: loadError } = useQuery(() => settingsService.get())
   const { data: users } = useQuery(() => userService.list())
   const [buffer, setBuffer] = useState<Settings['bufferMinutes']>(0)
   const [noShow, setNoShow] = useState<Settings['noShowMinutes']>(30)
@@ -49,7 +50,7 @@ export function SettingsTab() {
     setContactPhone(data.fleetContactPhone ?? '')
   }, [data])
 
-  if (loading || !data) return <Loading />
+  if (!data) return loadError && !loading ? <LoadFailed message={loadError} /> : <Loading />
   const bufferValid = inRange(buffer, SETTING_LIMITS.buffer)
   const noShowValid = inRange(noShow, SETTING_LIMITS.noShow)
   const saved = alertMinutes(data)
@@ -71,7 +72,7 @@ export function SettingsTab() {
   const save = async () => {
     setBusy(true)
     try {
-      await settingsService.update({ bufferMinutes: buffer, noShowMinutes: noShow, pickupReminderMinutes: pickup, returnReminderMinutes: ret, overdueNotifyMinutes: overdue, serviceIntervalKm: serviceKm, fleetContactName: contactName, fleetContactPhone: contactPhone })
+      await settingsService.update({ bufferMinutes: buffer, noShowMinutes: noShow, pickupReminderMinutes: pickup, returnReminderMinutes: ret, overdueNotifyMinutes: overdue, serviceIntervalKm: serviceKm, fleetContactName: contactName, fleetContactPhone: contactPhone }, data)
       toast('บันทึกการตั้งค่าแล้ว มีผลทันที')
     } catch (err) {
       toast(errorMessage(err), 'error')

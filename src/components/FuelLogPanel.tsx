@@ -6,6 +6,7 @@ import { fmtMoney as fmtBaht, FUEL_PAY_LABEL, fuelUnit, fuelWord, isEv, sumFuel 
 import { bookingService } from '../services/bookingService'
 import type { Booking, Car, FuelLog, FuelPay } from '../types'
 import { AttachmentThumb, AttachmentViewer, PhotoInput } from './Attachments'
+import { MileageWarning, useMileageCheck } from './MileageCheck'
 import { errorMessage, useToast } from './Toast'
 import { Button, Card, CardHeader, ErrorText, Field, Input, Modal, Segmented } from './ui'
 
@@ -75,7 +76,7 @@ export function FuelLogPanel({ booking, car, variant = 'card' }: { booking: Book
 
 function FuelRow({ log: f, car, onRemove }: { log: FuelLog; car?: Pick<Car, 'fuel'>; onRemove?: () => void }) {
   const unit = fuelUnit(car)
-  const meta = [`${fmtTime(f.at)} น.`, f.liters != null && `${f.liters.toLocaleString('th-TH')} ${unit}`, f.mileage != null && `ไมล์ ${fmtKm(f.mileage)}`].filter(Boolean).join(' · ')
+  const meta = [`${fmtTime(f.at)} น.`, f.liters != null && `${f.liters.toLocaleString('th-TH')} ${unit}`, f.mileage != null && `ไมล์ ${fmtKm(f.mileage)}${f.mileageConfirmed ? ' (ผู้ขับยืนยัน)' : ''}`].filter(Boolean).join(' · ')
   return (
     <li className="flex items-center gap-3 py-3">
       <div className="flex shrink-0 gap-1.5">
@@ -146,11 +147,12 @@ function AddFuelModal({ open, onClose, booking, car }: { open: boolean; onClose:
   const startMileage = Math.max(booking.startMileage ?? car.mileage, ...(booking.fuelLogs ?? []).map((f) => f.mileage ?? 0))
   const mil = num(mileage)
   const mileageLow = mil != null && mil < startMileage
+  const jump = useMileageCheck(mileage, startMileage, 'เลขไมล์ตอนเติม')
 
   const amt = num(amount)
   const lit = num(liters)
   const perUnit = amt && lit ? amt / lit : null
-  const ready = !!amt && amt > 0 && mil != null && !mileageLow && !!odometerPhoto && !!slip
+  const ready = !!amt && amt > 0 && mil != null && !mileageLow && jump.ok && !!odometerPhoto && !!slip
 
   const reset = () => {
     setAmount('')
@@ -170,7 +172,7 @@ function AddFuelModal({ open, onClose, booking, car }: { open: boolean; onClose:
     setBusy(true)
     setError(null)
     try {
-      await bookingService.addFuel(booking.id, { method, amount: amt ?? 0, liters: lit, mileage: mil ?? 0, odometerPhoto, slip })
+      await bookingService.addFuel(booking.id, { method, amount: amt ?? 0, liters: lit, mileage: mil ?? 0, mileageConfirmed: jump.confirmed, odometerPhoto, slip })
       try {
         localStorage.setItem(LAST_PAY_KEY, method)
       } catch {
@@ -231,6 +233,7 @@ function AddFuelModal({ open, onClose, booking, car }: { open: boolean; onClose:
           </Field>
         </div>
         {mileageLow && <p className="-mt-2 text-[12px] text-red-600">เลขไมล์ต้องไม่น้อยกว่า {fmtKm(startMileage)}</p>}
+        <MileageWarning check={jump.check} confirmed={jump.confirmed} onConfirm={jump.setConfirmed} />
         {perUnit != null && Number.isFinite(perUnit) && (
           <p className="num -mt-2 text-[12px] text-muted">
             เฉลี่ย {fmtBaht(Math.round(perUnit * 100) / 100)} / {unit}

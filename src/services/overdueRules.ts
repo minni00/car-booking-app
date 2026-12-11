@@ -1,4 +1,4 @@
-import type { Booking, Settings } from '../types.js'
+import type { Booking, Car, Settings } from '../types.js'
 
 /**
  * ============================================================
@@ -50,6 +50,9 @@ const ms = (iso: string) => new Date(iso).getTime()
 /** รถยังไม่ถูกคืน (กำลังใช้ หรือ เกินกำหนดคืน) */
 export const isInUse = (b: Pick<Booking, 'status'>) => b.status === 'in_progress' || b.status === 'overdue'
 
+/** เลยเวลาคืนครบ 1 นาทีแล้ว — คืนภายในนาทีที่กำหนดพอดี (เช่น 14:40:30 ของกำหนด 14:40) ไม่นับว่าเกิน จึงไม่ขึ้น "เกิน 0 นาที" */
+export const isPastDue = (end: string, now = Date.now()) => now - ms(end) >= MIN
+
 /** แจ้งผู้รอคิวเมื่อใกล้เวลารับรถ 60 นาที (ทุกคิวของรถคันนั้น ไม่เฉพาะคิวถัดไป) */
 export const WAIT_NOTICE_MS = 60 * MIN
 
@@ -62,7 +65,29 @@ export function carInUseBefore(b: Booking, all: Booking[], now = Date.now()): Bo
 /** รถของคิวนี้ยังไม่ถูกคืน (ผู้ใช้ก่อนหน้าเลยกำหนดคืนแล้ว) */
 export function waitingOn(b: Booking, all: Booking[], now = Date.now()): Booking | undefined {
   const prev = carInUseBefore(b, all, now)
-  return prev && now > ms(prev.end) ? prev : undefined
+  return prev && isPastDue(prev.end, now) ? prev : undefined
+}
+
+/**
+ * เวลาที่ต้องชดเชยให้คิวนี้ตอนเริ่มใช้รถ: ผู้ใช้คิวก่อนหน้า (รถคันเดียวกัน) คืนรถหลังเวลาเริ่มของคิวนี้
+ * นับตั้งแต่เวลาเริ่มที่จอง ถึงเวลาที่รถถูกคืน (ไม่เกินเวลาที่กดเริ่มใช้) — ส่วนที่มารับช้าเองหลังรถคืนแล้วไม่นับ
+ * `returned` = รายการที่คืนรถแล้ว + คิวก่อนหน้าที่หมดสิทธิ์/ยกเลิก · คืน null ถ้าไม่ต้องชดเชย (น้อยกว่า 1 นาที / เริ่มก่อนเวลา)
+ */
+export function waitShiftFor(b: Pick<Booking, 'id' | 'carId' | 'start' | 'end'>, returned: Booking[], now = Date.now()): NonNullable<Booking['waitShift']> | null {
+  const start = ms(b.start)
+  // เวลาที่รถพร้อมให้คิวนี้: ผู้ใช้ก่อนหน้าคืนรถ (completed.actualEnd) หรือคิวก่อนหน้าหมดสิทธิ์/ยกเลิก/ย้ายออก (cancelledAt)
+  // — ระหว่างรอคิวก่อนหน้าก็รับรถไม่ได้ (queueAhead) จึงชดเชยเต็มช่วงจนกว่ารถถึงคิวนี้
+  const freedAt = (x: Booking): number => {
+    if (x.status === 'completed' && x.actualEnd) return ms(x.actualEnd)
+    if ((x.status === 'no_show' || x.status === 'cancelled') && x.cancelledAt) return ms(x.cancelledAt)
+    return 0
+  }
+  const prev = returned
+    .filter((x) => x.carId === b.carId && x.id !== b.id && ms(x.start) < start && freedAt(x) > start)
+    .sort((x, y) => freedAt(y) - freedAt(x))[0]
+  if (!prev) return null
+  const minutes = Math.floor((Math.min(freedAt(prev), now) - start) / MIN)
+  return minutes >= 1 ? { minutes, fromEnd: b.end, prevBookingId: prev.id } : null
 }
 
 /** ระยะเวลาที่เกินกำหนด (ms): กำลังใช้อยู่ = ถึงตอนนี้, คืนแล้ว = ตามที่บันทึก */
@@ -93,13 +118,13 @@ export function fmtBangkok(iso: string | number, withDate = false): string {
 }
 
 // ---------------- แผนการตรวจ ----------------
-export type TripNoticeKind = 'pickup_soon' | 'pickup_now' | 'return_due_soon' | 'return_due' | 'overdue' | 'overdue_repeat' | 'next_booking_delayed'
+export type TripNoticeKind = 'pickup_soon' | 'pickup_now' | 'return_due_soon' | 'return_due' | 'overdue' | 'overdue_repeat' | 'next_booking_delayed' | 'next_booking_shifted'
 
 export interface TripNotice {
   kind: TripNoticeKind
   /** การจองที่ถูกประทับตรา (คิวถัดไป สำหรับ next_booking_delayed) */
   bookingId: string
-  /** การจองที่เกินกำหนด (สำหรับ next_booking_delayed) */
+  /** การจองที่เกินกำหนด (สำหรับ next_booking_delayed) / ที่ถูกเลื่อนเวลาคืน (สำหรับ next_booking_shifted) */
   relatedBookingId?: string
   overdueMinutes?: number
 }
@@ -165,7 +190,7 @@ export function planOverdueSweep(bookings: Booking[], settings: Partial<Settings
       changed = true
       notices.push({ kind: 'return_due_soon', bookingId: b.id })
     }
-    if (now > end) {
+    if (now - end >= MIN) {
       const late = now - end
       // ---- เกินกำหนด 15 นาที ----
       if (late >= notifyAfter) {
@@ -207,37 +232,93 @@ export const ACTIVE_STATUSES: Booking['status'][] = ['upcoming', 'in_progress', 
  * ตัดสิทธิ์ No-Show: ไม่มารับรถภายใน X นาทีหลังเวลาเริ่ม — คำนวณจากข้อมูลล้วน ๆ
  * - รถคันนั้นยังถูกใช้อยู่ (ผู้ใช้ก่อนหน้ายังไม่คืน) → ยังไม่ตัดสิทธิ์คิวที่รอ
  * - ผู้ใช้ก่อนหน้าคืนรถหลังเวลาเริ่มของคิวนี้ → นับ X นาทีใหม่ตั้งแต่เวลาที่คืนรถ
+ * - มีคิวก่อนหน้ายังรอรับรถ → ยังไม่ตัดสิทธิ์ · คิวนั้นหมดสิทธิ์/ยกเลิก → นับใหม่ตั้งแต่ตอนนั้น (pickupFrom)
  * `bookings` ต้องมีรายการที่ยัง active + รายการที่คืนแล้วตั้งแต่ noShowSince() (ไม่ต้องใช้ประวัติทั้งหมด)
  */
-export function planNoShows(bookings: Booking[], noShowMinutes: number, now = Date.now()): string[] {
+/** รถที่แอดมินปิดซ่อมอยู่ — คิวของรถเหล่านี้ไม่ถูกตัดสิทธิ์ No-Show (ผู้จองไม่ได้ผิด) */
+export function closedCarIds(cars: Pick<Car, 'id' | 'status'>[]): Set<string> {
+  return new Set(cars.filter((c) => c.status === 'maintenance').map((c) => c.id))
+}
+
+/**
+ * ตัดสิทธิ์ No-Show: เลยเวลารับรถ + noShowMinutes แล้วยังไม่เริ่มใช้
+ * - รถยังไม่ถูกคืน → ยังไม่ตัด (นับใหม่จากเวลาที่คืน)
+ * - รถถูกปิดซ่อม (closed) → ไม่ตัด · ผู้จองเปลี่ยนรถ/ยกเลิกเองได้ หรือระบบยกเลิกให้เมื่อเลยเวลาคืน (planClosedCarLapses)
+ */
+/**
+ * คิวก่อนหน้าบนรถคันเดียวกันที่ยังไม่ได้รับรถ (เวลาเริ่มก่อนคิวนี้ สถานะรอใช้รถ) เรียงตามเวลา
+ * รถว่างแล้วต้องไปที่คิวเหล่านี้ก่อน — คิวนี้ยังเริ่มใช้ไม่ได้ และยังไม่นับเวลาตัดสิทธิ์ No-Show
+ */
+export function queueAhead(b: Pick<Booking, 'id' | 'carId' | 'start'>, all: Booking[]): Booking[] {
+  const start = ms(b.start)
+  return all.filter((x) => x.carId === b.carId && x.id !== b.id && x.status === 'upcoming' && ms(x.start) < start).sort((x, y) => ms(x.start) - ms(y.start))
+}
+
+/** ใกล้เวลารับรถ (60 นาที) แล้วรถยังไม่ว่างสำหรับคิวนี้: มีคนใช้อยู่ หรือมีคิวก่อนหน้ารอรับก่อน — เงื่อนไขเดียวกับกล่อง CarWaitNotice */
+export function carBusyFor(b: Booking, all: Booking[], now = Date.now()): boolean {
+  if (b.status !== 'upcoming' || now < ms(b.start) - WAIT_NOTICE_MS) return false
+  return all.some((x) => x.carId === b.carId && x.id !== b.id && isInUse(x)) || queueAhead(b, all).length > 0
+}
+
+/** คิวที่ได้รถคันนี้ตอนนี้ (ถึงเวลารับรถแล้ว คิวแรกสุดที่ยังรอ) — ใช้แจ้ง "ถึงคิวของคุณ" เมื่อรถว่าง · รถยังมีคนใช้ → ไม่มี */
+export function nextInLine(carId: string, all: Booking[], now = Date.now()): Booking | undefined {
+  if (all.some((x) => x.carId === carId && isInUse(x))) return undefined
+  return all.filter((x) => x.carId === carId && x.status === 'upcoming' && ms(x.start) <= now).sort((x, y) => ms(x.start) - ms(y.start))[0]
+}
+
+/**
+ * เวลาที่คิวนี้เริ่มรับรถได้จริง (นับเวลาตัดสิทธิ์ No-Show จากตรงนี้) = ช้าสุดของ
+ * เวลาเริ่มที่จอง · เวลาที่ผู้ใช้ก่อนหน้าคืนรถ · เวลาที่คิวก่อนหน้าหมดสิทธิ์/ยกเลิก (cancelledAt — บันทึกตอนตัด No-Show ด้วย)
+ */
+export function pickupFrom(b: Pick<Booking, 'id' | 'carId' | 'start'>, all: Booking[]): number {
+  const start = ms(b.start)
+  const sameCar = all.filter((x) => x.carId === b.carId && x.id !== b.id)
+  const returned = sameCar.map((x) => (x.actualEnd ? ms(x.actualEnd) : 0))
+  const released = sameCar.filter((x) => (x.status === 'no_show' || x.status === 'cancelled') && x.cancelledAt && ms(x.start) < start).map((x) => ms(x.cancelledAt!))
+  return Math.max(start, ...returned, ...released)
+}
+
+export function planNoShows(bookings: Booking[], noShowMinutes: number, now = Date.now(), closed: ReadonlySet<string> = new Set()): string[] {
   const cut: string[] = []
   for (const b of bookings) {
-    if (b.status !== 'upcoming') continue
+    if (b.status !== 'upcoming' || closed.has(b.carId)) continue
     const start = ms(b.start)
     if (now <= start + noShowMinutes * MIN) continue
     const sameCar = bookings.filter((x) => x.carId === b.carId && x.id !== b.id)
     if (sameCar.some((x) => isInUse(x))) continue
-    const returnedAt = Math.max(start, ...sameCar.map((x) => (x.actualEnd ? ms(x.actualEnd) : 0)))
-    if (now > returnedAt + noShowMinutes * MIN) cut.push(b.id)
+    // คิวก่อนหน้ายังมีสิทธิ์รับรถก่อน → ยังไม่นับเวลาของคิวนี้
+    if (queueAhead(b, bookings).length) continue
+    if (now > pickupFrom(b, bookings) + noShowMinutes * MIN) cut.push(b.id)
   }
   return cut
 }
 
+/** คิวบนรถที่ปิดซ่อมซึ่งเลยเวลาคืนแล้ว (ผู้จองไม่ได้เปลี่ยนรถ/ยกเลิก) → ยกเลิกให้โดยไม่นับเป็น No-Show */
+export function planClosedCarLapses(bookings: Booking[], closed: ReadonlySet<string>, now = Date.now()): string[] {
+  return bookings.filter((b) => b.status === 'upcoming' && closed.has(b.carId) && now > ms(b.end)).map((b) => b.id)
+}
+
+/** เหตุผลที่บันทึกตอนระบบยกเลิกคิวบนรถที่ปิดซ่อม */
+export const CLOSED_CAR_CANCEL_REASON = 'รถปิดซ่อมบำรุง (ระบบยกเลิกอัตโนมัติ ไม่นับเป็น No-Show)'
+
 /** สถานะแสดงผลของคิวที่ถึงเวลารับรถแล้วแต่ยังไม่กดเริ่มใช้ */
-export type PickupState = { kind: 'due'; msLeft: number } | { kind: 'waiting' }
+/** waiting.reason: car = ผู้ใช้ก่อนหน้ายังไม่คืนรถ · queue = รถคืนแล้ว แต่คิวก่อนหน้ายังไม่ได้รับรถ */
+export type PickupState = { kind: 'due'; msLeft: number } | { kind: 'waiting'; reason: 'car' | 'queue' }
 
 /**
  * ถึงเวลารับรถแล้วแต่ยังไม่เริ่มใช้ — คำนวณจากเวลาเท่านั้น (ไม่เปลี่ยนข้อมูล) · กติกาเดียวกับ planNoShows
- * - waiting = รอรถคืน: ผู้ใช้ก่อนหน้ายังไม่คืนรถ → ยังไม่ถูกตัดสิทธิ์
+ * - waiting = รอรถคืน: ผู้ใช้ก่อนหน้ายังไม่คืนรถ หรือคิวก่อนหน้ายังไม่ได้รับรถ → ยังไม่ถูกตัดสิทธิ์
  * - due = ถึงเวลารับรถ: msLeft = เวลาที่เหลือก่อนตัดสิทธิ์ No-Show (นับใหม่จากเวลาที่คนก่อนคืนรถ ถ้าคืนหลังเวลาเริ่ม)
  * - null = ยังไม่ถึงเวลา หรือไม่ใช่คิวที่รอใช้รถ
  * `others` = รายการ active + ที่เพิ่งคืนรถ (bookingService.pickupContext)
  */
-export function pickupState(b: Booking, others: Booking[], noShowMinutes: number, now = Date.now()): PickupState | null {
-  if (b.status !== 'upcoming' || now < ms(b.start)) return null
+export function pickupState(b: Booking, others: Booking[], noShowMinutes: number, now = Date.now(), closed: ReadonlySet<string> = new Set()): PickupState | null {
+  // รถปิดซ่อม: ไม่มีนับถอยหลังตัดสิทธิ์ — หน้าจอแสดง CarUnavailableNotice ให้เปลี่ยนรถ/ยกเลิกแทน
+  if (b.status !== 'upcoming' || now < ms(b.start) || closed.has(b.carId)) return null
   const sameCar = others.filter((x) => x.carId === b.carId && x.id !== b.id)
-  if (sameCar.some((x) => isInUse(x))) return { kind: 'waiting' }
-  const from = Math.max(ms(b.start), ...sameCar.map((x) => (x.actualEnd ? ms(x.actualEnd) : 0)))
+  if (sameCar.some((x) => isInUse(x))) return { kind: 'waiting', reason: 'car' }
+  if (queueAhead(b, others).length) return { kind: 'waiting', reason: 'queue' }
+  const from = pickupFrom(b, others)
   return { kind: 'due', msLeft: Math.max(0, from + noShowMinutes * MIN - now) }
 }
 
@@ -289,7 +370,12 @@ export interface NoticeContent {
   audience: 'driver' | 'driver_admins' | 'next'
 }
 
-export function noticeContent(n: TripNotice, ctx: { booking: Booking; related?: Booking; carLabel: string; driverName: string; overdueDriverName?: string; now?: number; parkingSpot?: string; keyLocation?: string; noShowMinutes?: number; overdueNotifyMinutes?: number }): NoticeContent {
+/** คิวถัดไปของรถคันเดียวกันที่รอรถจากการจองนี้ (ใช้ในแจ้งเตือนเกินเวลา ให้แอดมินรู้ว่าใครรออยู่) */
+export function nextQueueOf(b: Booking, bookings: Booking[]): Booking | undefined {
+  return bookings.filter((x) => x.carId === b.carId && x.id !== b.id && x.status === 'upcoming' && ms(x.start) >= ms(b.start)).sort((x, y) => ms(x.start) - ms(y.start))[0]
+}
+
+export function noticeContent(n: TripNotice, ctx: { booking: Booking; related?: Booking; carLabel: string; driverName: string; overdueDriverName?: string; nextQueue?: { start: string; driverName: string; bookerName?: string }; now?: number; parkingSpot?: string; keyLocation?: string; noShowMinutes?: number; overdueNotifyMinutes?: number }): NoticeContent {
   const b = ctx.booking
   const now = ctx.now ?? Date.now()
   const tag = '[FleetGo MCS]'
@@ -341,13 +427,32 @@ export function noticeContent(n: TripNotice, ctx: { booking: Booking; related?: 
       note: `หากเกินเวลา ${ctx.overdueNotifyMinutes ?? OVERDUE_DEFAULTS.overdueNotifyMinutes} นาที ระบบจะแจ้งแอดมิน · ต้องการใช้ต่อ ขอขยายเวลาในแอปได้`,
     }
   }
+  if (n.kind === 'next_booking_shifted') {
+    const shifted = ctx.related
+    const mins = shifted?.waitShift?.minutes ?? 0
+    return {
+      audience: 'next',
+      subject: `${tag} รถอาจมาช้า · ${ctx.carLabel} ก่อนคิว ${fmtBangkok(b.start)} น.`,
+      heading: 'รถที่จองไว้อาจมาช้ากว่าเวลา',
+      intro: `ผู้ใช้ก่อนหน้าได้รับรถช้า ${fmtOverdue(mins * MIN)} เพราะต้องรอรถคืนจากคิวก่อน ระบบจึงเลื่อนเวลาคืนให้ ทำให้ทับกับคิวของคุณ ณ ${fmtBangkok(b.start)} น. — รอรถคันนี้ หรือเปลี่ยนรถในแอปได้ (ระหว่างรอไม่ถูกตัดสิทธิ์)`,
+      rows: [
+        ['เลขที่จองของคุณ', b.id.toUpperCase()],
+        ['รถ', ctx.carLabel],
+        ['เวลาจองของคุณ', `${fmtBangkok(b.start, true)} – ${fmtBangkok(b.end)} น.`],
+        ['ผู้ใช้ก่อนหน้า', ctx.overdueDriverName ?? '-'],
+        ['คาดว่าจะคืนรถ', shifted ? `${fmtBangkok(shifted.end, true)} น.` : '-'],
+      ],
+      note: 'แอดมินอาจเปลี่ยนรถคันอื่นให้ หากมีการเปลี่ยนแปลงระบบจะแจ้งอีกครั้ง',
+    }
+  }
   if (n.kind === 'next_booking_delayed') {
     const over = ctx.related
     return {
       audience: 'next',
-      subject: `${tag} เวลาจองทับซ้อน · ${ctx.carLabel} ยังไม่ถูกคืน ก่อนคิว ${fmtBangkok(b.start)} น.`,
-      heading: 'รายการจองเวลาทับซ้อน',
-      intro: `รถที่จองไว้ยังอยู่กับผู้ใช้ก่อนหน้าและเกินเวลาคืนแล้ว ทำให้เวลาทับกับคิวของคุณ ณ ${fmtBangkok(b.start)} น. — รอรถคันนี้ หรือเปลี่ยนรถในแอปได้ (ระหว่างรอไม่ถูกตัดสิทธิ์)`,
+      // หัวข้อเดียวกับกล่องเหลืองในแอป ("รถยังไม่ถูกคืน")
+      subject: `${tag} รถยังไม่ถูกคืน · ${ctx.carLabel} · คิวของคุณ ${fmtBangkok(b.start)} น.`,
+      heading: 'รถยังไม่ถูกคืน',
+      intro: `${ctx.overdueDriverName ?? 'ผู้ใช้ก่อนหน้า'} ยังไม่คืนรถคันที่คุณจองไว้ (เกินเวลาคืนมา ${fmtOverdue((n.overdueMinutes ?? 0) * MIN)}) — รอรถคันนี้ หรือเปลี่ยนเป็นรถคันอื่นในแอปได้ · ระหว่างรอไม่ถูกตัดสิทธิ์ และระบบเลื่อนเวลาคืนชดเชยเวลาที่รอให้อัตโนมัติ`,
       rows: [
         ['เลขที่จองของคุณ', b.id.toUpperCase()],
         ['รถ', ctx.carLabel],
@@ -365,7 +470,14 @@ export function noticeContent(n: TripNotice, ctx: { booking: Booking; related?: 
     subject: `${tag} ${repeat ? `(เตือนครั้งที่ ${b.alerts?.overdueCount ?? 2}) ` : ''}ใช้รถเกินเวลา ${over} · ${ctx.carLabel}`,
     heading: 'ใช้รถเกินเวลาที่กำหนด',
     intro: `${ctx.driverName} ยังไม่คืนรถ และเลยเวลาคืนตามกำหนดแล้ว ${over}`,
-    rows: [['เลขที่จอง', b.id.toUpperCase()], ['รถ', ctx.carLabel], ['เวลาคืนตามกำหนด', `${fmtBangkok(b.end, true)} น.`], ['เกินมาแล้ว', over]],
+    rows: [
+      ['เลขที่จอง', b.id.toUpperCase()],
+      ['รถ', ctx.carLabel],
+      ['เวลาคืนตามกำหนด', `${fmtBangkok(b.end, true)} น.`],
+      ['เกินมาแล้ว', over],
+      // คิวที่รอรถคันนี้อยู่ — แอดมินเปลี่ยนรถให้ได้ทันที
+      ...(ctx.nextQueue ? [['คิวถัดไปที่รอรถ', `${ctx.nextQueue.driverName} · ${fmtBangkok(ctx.nextQueue.start)} น.${ctx.nextQueue.bookerName ? ` (จองโดย ${ctx.nextQueue.bookerName})` : ''}`] as [string, string]] : []),
+    ],
     note: 'กรุณาคืนรถโดยเร็ว หรือกดขอขยายเวลาในแอป (ขยายได้เมื่อไม่ชนคิวถัดไป) — แจ้งแอดมินแล้ว',
   }
 }

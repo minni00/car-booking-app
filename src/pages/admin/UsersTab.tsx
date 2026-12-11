@@ -13,6 +13,7 @@ import { ROLE_LABEL } from '../../services/roles'
 import { userService, type UserInput } from '../../services/userService'
 import type { Role, User } from '../../types'
 import { DeleteButton, ExportButton, ExportPreviewModal, MobileActions, MobileCard, Table, Td } from './shared'
+import { LoadFailed } from '../../components/LoadErrorBar'
 
 export function UsersTab() {
   const me = useCurrentUser()
@@ -24,9 +25,11 @@ export function UsersTab() {
   const [q, setQ] = useState('')
   const [editing, setEditing] = useState<User | 'new' | null>(null)
   const [exportOpen, setExportOpen] = useState(false)
-  const { data, loading } = useQuery(() => userService.list())
+  const [pendingRole, setPendingRole] = useState<{ user: User; role: Role } | null>(null)
+  const [roleBusy, setRoleBusy] = useState(false)
+  const { data, loading, error: loadError } = useQuery(() => userService.list())
 
-  if (loading || !data) return <Loading />
+  if (!data) return loadError && !loading ? <LoadFailed message={loadError} /> : <Loading />
 
   const term = q.trim().toLowerCase()
   // แอดมินทั่วไปไม่เห็นรายชื่อผู้ดูแล
@@ -49,15 +52,27 @@ export function UsersTab() {
   ])
   const confirmExport = () => downloadCSV(exportFilename, exportHeaders, exportRows)
 
-  const setRole = async (u: User, role: Role) => {
-    if (u.role === role) return
+  // เปลี่ยนสิทธิ์ต้องยืนยันก่อน — กันแตะพลาดในตาราง (มือถือ/แท็บเล็ตปุ่มอยู่ติดกัน)
+  const setRole = (u: User, role: Role) => {
+    if (u.role !== role) setPendingRole({ user: u, role })
+  }
+  const confirmRole = async () => {
+    if (!pendingRole) return
+    const { user: u, role } = pendingRole
+    setRoleBusy(true)
     try {
       await userService.setRole(u.id, role, me.id)
       toast(`${u.name} → ${ROLE_LABEL[role]}`)
+      setPendingRole(null)
     } catch (err) {
       toast(errorMessage(err), 'error')
+    } finally {
+      setRoleBusy(false)
     }
   }
+  // สิทธิ์ของตัวเอง: แสดงอย่างเดียว (เปลี่ยนเองไม่ได้)
+  const roleControl = (u: User) =>
+    canEdit(u) && u.id !== me.id ? <Segmented size="sm" value={u.role} onChange={(r) => setRole(u, r)} options={roleOptions} /> : <RoleBadge role={u.role} />
 
   return (
     <div>
@@ -80,7 +95,7 @@ export function UsersTab() {
       </p>
 
       <Table
-        head={['ชื่อ / อีเมล', 'แผนก / โทรศัพท์', 'สิทธิ์ (กดสลับได้ทันที)', 'ล็อกอินล่าสุด', '']}
+        head={['ชื่อ / อีเมล', 'แผนก / โทรศัพท์', 'สิทธิ์', 'ล็อกอินล่าสุด', '']}
         empty={!users.length}
         mobile={users.map((u) => (
           <MobileCard key={u.id}>
@@ -102,11 +117,7 @@ export function UsersTab() {
               </div>
             </div>
             <MobileActions>
-              {canEdit(u) ? (
-                <Segmented size="sm" value={u.role} onChange={(r) => void setRole(u, r)} options={roleOptions} />
-              ) : (
-                <RoleBadge role={u.role} />
-              )}
+              {roleControl(u)}
               {canEdit(u) && <div className="flex items-center gap-1"><Button size="sm" variant="secondary" icon={Pencil} onClick={() => setEditing(u)} aria-label="แก้ไข" className="max-[379px]:size-9 max-[379px]:gap-0 max-[379px]:px-0"><span className="max-[379px]:sr-only">แก้ไข</span></Button>{u.id !== me.id && <DeleteButton itemLabel={`${u.name} · ${u.email}`} title="ลบรายชื่อนี้?" detail="ผู้ใช้จะถูกลบออกจากระบบและออกจากระบบทุกอุปกรณ์ ประวัติการใช้รถเดิมยังเก็บไว้ ไม่สามารถกู้คืนได้" successMessage="ลบรายชื่อแล้ว" onConfirm={() => userService.remove(u.id, me.id)} />}</div>}
             </MobileActions>
           </MobileCard>
@@ -133,11 +144,7 @@ export function UsersTab() {
               <span className="num block text-xs text-muted">{u.phone || '—'}</span>
             </Td>
             <Td>
-              {canEdit(u) ? (
-                <Segmented size="sm" value={u.role} onChange={(r) => void setRole(u, r)} options={roleOptions} />
-              ) : (
-                <RoleBadge role={u.role} />
-              )}
+              {roleControl(u)}
             </Td>
             <Td className="whitespace-nowrap text-muted">{u.lastLoginAt ? fmtDateTime(u.lastLoginAt) : 'ยังไม่เคย'}</Td>
             <Td>
@@ -155,6 +162,32 @@ export function UsersTab() {
         rows={exportRows}
         onConfirm={confirmExport}
       />
+      <Modal
+        open={!!pendingRole}
+        onClose={() => !roleBusy && setPendingRole(null)}
+        title="เปลี่ยนสิทธิ์ผู้ใช้?"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setPendingRole(null)} disabled={roleBusy}>ไม่เปลี่ยน</Button>
+            <Button onClick={() => void confirmRole()} loading={roleBusy}>ยืนยันเปลี่ยนสิทธิ์</Button>
+          </>
+        }
+      >
+        {pendingRole && (
+          <div className="space-y-3 text-[15px]">
+            <p>
+              <span className="font-semibold">{pendingRole.user.name}</span>
+              <span className="text-muted"> · {pendingRole.user.email}</span>
+            </p>
+            <p className="flex flex-wrap items-center gap-2">
+              <RoleBadge role={pendingRole.user.role} />
+              <span className="text-muted">→</span>
+              <RoleBadge role={pendingRole.role} />
+            </p>
+            <p className="text-sm text-muted">{ROLE_CHANGE_NOTE[pendingRole.role]}</p>
+          </div>
+        )}
+      </Modal>
       {editing && <UserFormModal key={editing === 'new' ? 'new' : editing.id} user={editing === 'new' ? null : editing} actorId={me.id} canSetSystemAdmin={isSystemAdmin} onClose={() => setEditing(null)} />}
     </div>
   )
@@ -165,6 +198,12 @@ const ROLE_CHOICES: Array<{ value: Role; label: string }> = [
   { value: 'admin', label: 'แอดมิน' },
   { value: 'user', label: 'พนักงาน' },
 ]
+
+const ROLE_CHANGE_NOTE: Record<Role, string> = {
+  user: 'จะเข้า Admin Console ไม่ได้อีก มีผลทันทีในเครื่องที่ล็อกอินอยู่',
+  admin: 'จะจัดการรถ ใบสั่ง รายชื่อ และการตั้งค่าได้ทั้งหมด มีผลทันที',
+  system_admin: 'จะจัดการได้ทุกเมนู รวมถึงตั้งหรือลดสิทธิ์ผู้ดูแลคนอื่น มีผลทันที',
+}
 
 /** ใบขับขี่หมดอายุ / ใกล้หมด (ปกติ/ไม่ระบุ = ไม่แสดง) */
 function LicenseBadge({ user }: { user: User }) {
@@ -185,13 +224,14 @@ function UserFormModal({ user, actorId, canSetSystemAdmin, onClose }: { user: Us
   )
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const isSelf = user?.id === actorId
   const set = <K extends keyof UserInput>(k: K, v: UserInput[K]) => setForm((f) => ({ ...f, [k]: v }))
 
   const save = async () => {
     setBusy(true)
     setError(null)
     try {
-      if (user) await userService.update(user.id, form, actorId)
+      if (user) await userService.update(user.id, form, actorId, user)
       else await userService.create(form, actorId)
       toast(user ? 'บันทึกข้อมูลแล้ว' : 'เพิ่มรายชื่อแล้ว')
       onClose()
@@ -223,8 +263,8 @@ function UserFormModal({ user, actorId, canSetSystemAdmin, onClose }: { user: Us
           <Field label="เลขใบขับขี่" optional><Input value={form.licenseNo ?? ''} onChange={(e) => set('licenseNo', e.target.value)} maxLength={30} /></Field>
           <Field label="ใบขับขี่หมดอายุ" optional><Input type="date" value={form.licenseExpiry ?? ''} onChange={(e) => set('licenseExpiry', e.target.value)} /></Field>
         </div>
-        <Field label="สิทธิ์" hint={canSetSystemAdmin ? undefined : 'ตั้งเป็นผู้ดูแลได้เฉพาะผู้ดูแล'}>
-          <Select value={form.role} onChange={(e) => set('role', e.target.value as Role)}>
+        <Field label="สิทธิ์" hint={isSelf ? 'เปลี่ยนสิทธิ์ของตัวเองไม่ได้ ให้แอดมินหรือผู้ดูแลคนอื่นเปลี่ยนให้' : canSetSystemAdmin ? undefined : 'ตั้งเป็นผู้ดูแลได้เฉพาะผู้ดูแล'}>
+          <Select value={form.role} onChange={(e) => set('role', e.target.value as Role)} disabled={isSelf}>
             <option value="user">พนักงาน</option>
             <option value="admin">แอดมิน</option>
             {canSetSystemAdmin && <option value="system_admin">ผู้ดูแล</option>}

@@ -13,6 +13,7 @@ import { isInUse } from '../../services/overdueRules'
 import type { Branch } from '../../types'
 import { useBranchScope } from './branchScope'
 import { DeleteButton, ExportButton, ExportPreviewModal, MobileActions, MobileCard, Table, Td } from './shared'
+import { LoadFailed } from '../../components/LoadErrorBar'
 
 const emptyBranch = (): BranchInput => ({ code: '', name: '', address: '', phone: '' })
 
@@ -22,12 +23,12 @@ export function BranchesTab() {
   const [editing, setEditing] = useState<Branch | 'new' | null>(null)
   const [exportOpen, setExportOpen] = useState(false)
 
-  const { data, loading } = useQuery(async () => {
+  const { data, loading, error: loadError } = useQuery(async () => {
     const [branches, cars, bookings] = await Promise.all([branchService.list(), carService.list(), bookingService.listActive()])
     return { branches, cars, bookings }
   })
 
-  if (loading || !data) return <Loading />
+  if (!data) return loadError && !loading ? <LoadFailed message={loadError} /> : <Loading />
   const { branches, cars, bookings } = data
 
   const stats = (id: string | null) => {
@@ -166,7 +167,7 @@ function BranchFormModal({ branch, branches, onClose }: { branch: Branch | null;
     setBusy(true)
     setError(null)
     try {
-      if (branch) await branchService.update(branch.id, form)
+      if (branch) await branchService.update(branch.id, form, branch)
       else await branchService.create(form)
       toast(branch ? 'บันทึกข้อมูลสาขาแล้ว' : 'เพิ่มสาขาใหม่แล้ว')
       onClose()

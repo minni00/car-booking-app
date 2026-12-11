@@ -22,8 +22,8 @@ export const config = {
     tenantId: env.VITE_ENTRA_TENANT_ID ?? '',
     enabled: !isPlaceholder(env.VITE_ENTRA_CLIENT_ID) && !isPlaceholder(env.VITE_ENTRA_TENANT_ID),
   },
-  /** ปุ่มบัญชีทดลองในหน้าเข้าสู่ระบบ — เปิดเฉพาะโหมดข้อมูลทดลอง · บังคับด้วย VITE_DEMO_LOGIN */
-  demoLogin: flag(env.VITE_DEMO_LOGIN, isMock),
-  /** โหมดทดสอบ: เริ่มใช้รถก่อนเวลาจองได้ไม่จำกัด (ปกติไม่เกิน 60 นาที) — เปิดเฉพาะโหมดข้อมูลทดลอง · บังคับด้วย VITE_TEST_MODE */
-  testMode: flag(env.VITE_TEST_MODE, isMock),
+  /** ปุ่มบัญชีทดลองในหน้าเข้าสู่ระบบ — เฉพาะโหมดข้อมูลทดลอง (ปิดได้ด้วย VITE_DEMO_LOGIN=false) · ข้อมูลจริงปิดเสมอ */
+  demoLogin: isMock && flag(env.VITE_DEMO_LOGIN, true),
+  /** โหมดทดสอบ: เริ่มใช้รถก่อนเวลาจองได้ไม่จำกัด (ปกติไม่เกิน 60 นาที) — เฉพาะโหมดข้อมูลทดลอง · ข้อมูลจริงปิดเสมอ */
+  testMode: isMock && flag(env.VITE_TEST_MODE, true),
 } as const

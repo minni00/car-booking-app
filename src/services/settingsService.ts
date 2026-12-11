@@ -1,4 +1,5 @@
 import type { Settings, User } from '../types'
+import { rebaseEdit } from './concurrency'
 import { auditService } from './auditService'
 import { db } from './dataSource'
 import { requireStaff } from './guard'
@@ -51,8 +52,9 @@ export const settingsService = {
     // ข้อมูลเดิมที่ยังไม่มีค่าใหม่ → ใช้ค่าเริ่มต้น
     return s ? { ...DEFAULTS, ...s } : DEFAULTS
   },
-  async update(patch: Partial<Omit<Settings, 'id'>>): Promise<Settings> {
+  async update(patch: Partial<Omit<Settings, 'id'>>, base?: object): Promise<Settings> {
     await requireStaff()
+    patch = rebaseEdit(patch, base, await settingsService.get(), 'การตั้งค่า')
     const check = (v: number | undefined, label: string, min: number, max: number) => {
       if (v === undefined) return
       if (!Number.isInteger(v) || v < min || v > max) throw new Error(`${label}ต้องเป็นจำนวนเต็ม ${min}–${max} นาที`)

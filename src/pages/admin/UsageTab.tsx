@@ -1,5 +1,5 @@
 import { AlarmClock, ArrowLeftRight, Ban, ImageIcon, MapPin } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { BOOKING_STATUS_LABEL, BookingStatusBadge, pickupNote } from '../../components/StatusBadge'
 import { TripDetails } from '../../components/TripDetails'
 import { Button, Field, Input, Loading, Modal, Plate, Segmented, Select, Stat } from '../../components/ui'
@@ -18,10 +18,12 @@ import { expenseTotal } from '../../lib/expense'
 import { hasCoords } from '../../types'
 import { useBranchScope } from './branchScope'
 import { CancelBookingModal } from './CancelBookingModal'
+import { navigate, useLocation } from '../../router'
 import { ChangeCarModal } from './ChangeCarModal'
-import { fmtOverdue, isInUse, overdueMs, pickupState, type PickupState } from '../../services/overdueRules'
+import { closedCarIds, fmtOverdue, isInUse, overdueMs, pickupState, type PickupState } from '../../services/overdueRules'
 import { settingsService } from '../../services/settingsService'
 import { ExportButton, ExportPreviewModal, MobileCard, Table, Td } from './shared'
+import { LoadFailed } from '../../components/LoadErrorBar'
 
 /** วันเวลาเต็มสำหรับไฟล์ส่งออก เช่น 26/11/2569 15:00 */
 const fmtExport = (v: string) => new Date(v).toLocaleString('th-TH', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
@@ -92,11 +94,11 @@ const actualTime = (b: Booking) => {
 function statusNote(b: Booking, pickup?: PickupState | null): { text: string; tone: string } | null {
   if (isInUse(b)) {
     const late = overdueMs(b)
-    return late > 0 ? { text: `เกิน ${fmtOverdue(late)}`, tone: 'text-red-700' } : { text: `คืน ${fmtTime(b.end)} น.`, tone: 'text-muted' }
+    return late >= 60_000 ? { text: `เกิน ${fmtOverdue(late)}`, tone: 'text-red-700' } : { text: `คืน ${fmtTime(b.end)} น.`, tone: 'text-muted' }
   }
   // มุมมองแอดมิน (สั้น ให้พอดีคอลัมน์): ถึงเวลาแล้วยังไม่มารับ → นับถอยหลังก่อนปล่อยคิว · รอคันก่อนคืน
-  if (pickup) return { text: pickup.kind === 'due' ? (pickup.msLeft > 0 ? `ปล่อยคิวใน ${fmtOverdue(pickup.msLeft + 60_000 - 1)}` : 'กำลังปล่อยคิว') : 'คนก่อนหน้ายังไม่คืน', tone: 'text-amber-700' }
-  if (b.status === 'completed' && overdueMs(b) > 0) return { text: `คืนเกินกำหนด ${fmtOverdue(overdueMs(b))}`, tone: 'text-red-700' }
+  if (pickup) return { text: pickup.kind === 'due' ? (pickup.msLeft > 0 ? `ปล่อยคิวใน ${fmtOverdue(pickup.msLeft + 60_000 - 1)}` : 'กำลังปล่อยคิว') : pickup.reason === 'queue' ? 'รอคิวก่อนหน้ารับรถ' : 'คนก่อนหน้ายังไม่คืน', tone: 'text-amber-700' }
+  if (b.status === 'completed' && overdueMs(b) >= 60_000) return { text: `คืนเกินกำหนด ${fmtOverdue(overdueMs(b))}`, tone: 'text-red-700' }
   if (b.status === 'cancelled' && b.cancelReason) return { text: b.cancelReason, tone: 'text-muted' }
   return null
 }
@@ -114,6 +116,20 @@ export function UsageTab() {
   const [status, setStatus] = useState<'all' | 'issue' | Booking['status']>('all')
   const [exportOpen, setExportOpen] = useState(false)
   const [detail, setDetail] = useState<Booking | null>(null)
+  // เปิดจากแจ้งเตือน (?booking=) → เปิดรายละเอียดรายการนั้นทันที แล้วล้างพารามิเตอร์ (กดกลับ/รีเฟรชไม่เปิดซ้ำ)
+  const { search } = useLocation()
+  const focusId = search.get('booking')
+  useEffect(() => {
+    if (!focusId) return
+    let alive = true
+    void bookingService.get(focusId).then((b) => {
+      if (alive && b) setDetail(b)
+      navigate('/admin?tab=usage', { replace: true })
+    })
+    return () => {
+      alive = false
+    }
+  }, [focusId])
   // เปลี่ยนรถได้เฉพาะการจองที่ยังไม่เริ่มใช้รถ (เลขไมล์/รูปของรายการที่เริ่มแล้วผูกกับรถคันเดิม)
   const [changing, setChanging] = useState<Booking | null>(null)
   // ยกเลิกได้เฉพาะการจองที่ยังไม่เริ่มใช้รถ (กติกาเดียวกับผู้จอง) → แจ้งผู้จอง/ผู้ขับในแอป
@@ -122,7 +138,7 @@ export function UsageTab() {
   const [view, setView] = useState<'list' | 'dept'>('list')
 
   // ดึงเฉพาะช่วงวันที่ที่เลือกจากฐานข้อมูล — ไม่โหลดประวัติทั้งหมด (ข้อมูลไม่โตตามอายุระบบ ไม่กินโควตาฐานข้อมูลตอนเปิดรายงาน)
-  const { data, loading } = useQuery(async () => {
+  const { data, loading, error: loadError } = useQuery(async () => {
     const range = { startAfter: parseDateKey(from).toISOString(), startBefore: new Date(parseDateKey(to).getTime() + 86_400_000).toISOString() }
     const [bookings, cars, users, tickets, settings] = await Promise.all([bookingService.list(range), carService.listAll(), userService.list(), ticketService.list(), settingsService.get()])
     // คิวที่ถึงเวลารับรถแล้วแต่ยังไม่เริ่ม → สถานะ "ถึงเวลารับรถ / รอรถคืน" (แอดมินเห็นก่อนหลุดคิว)
@@ -130,9 +146,10 @@ export function UsageTab() {
     return { bookings, cars, users, tickets, noShowMinutes: settings.noShowMinutes, pickupCtx }
   }, [from, to])
 
-  if (loading || !data) return <Loading />
+  if (!data) return loadError && !loading ? <LoadFailed message={loadError} /> : <Loading />
   const { users } = data
-  const pickupOf = (b: Booking) => pickupState(b, data.pickupCtx, data.noShowMinutes)
+  const closed = closedCarIds(data.cars)
+  const pickupOf = (b: Booking) => pickupState(b, data.pickupCtx, data.noShowMinutes, undefined, closed)
   const cars = scopeCars(data.cars)
   const bookings = scopeByCar(data.bookings, cars)
   // รถที่เลือกไว้ไม่อยู่ในสาขาปัจจุบัน → ทุกคัน
@@ -392,6 +409,9 @@ export function UsageTab() {
                 {/* ระยะทางเป็นตัวหลัก · เลขไมล์เริ่ม→คืน ตัวเล็กบรรทัดรอง */}
                 {km != null ? <span className="font-medium">{fmtKm(km)}</span> : b.startMileage != null ? <span className="text-muted">กำลังใช้</span> : '—'}
                 {b.startMileage != null && <span className="block text-xs text-muted">{b.startMileage.toLocaleString('th-TH')}→{b.endMileage?.toLocaleString('th-TH') ?? '…'}</span>}
+                {(b.startMileageConfirmed || b.endMileageConfirmed || b.fuelLogs?.some((f) => f.mileageConfirmed)) && (
+                  <span className="mt-1 block text-xs font-medium text-amber-700" title="เลขไมล์สูงกว่าปกติ ผู้ขับกดยืนยันเอง — ตรวจกับรูปหน้าปัด">ผู้ขับยืนยันเลขไมล์</span>
+                )}
               </Td>
               <Td className="whitespace-nowrap">
                 {fuelLogs(b).length ? <>น้ำมัน <span className="num">{fmtBaht(fuelTotal(b))}</span></> : b.fuelMethod === 'none' ? 'ไม่ได้เติม' : '—'}
@@ -471,6 +491,7 @@ function UsageDetail({ booking: b, car, driver, pickup }: { booking: Booking; ca
             <dt className="text-[12px] text-muted">เวลาที่จอง</dt>
             <dd className="num mt-0.5 font-medium">{fmtDateShort(b.start)} · {bookedTime(b)}</dd>
             {extended && <dd className="text-[12px] text-muted">รวมเวลาที่ขยายแล้ว</dd>}
+            {b.waitShift && <dd className="text-[12px] text-muted">เลื่อนเวลาคืน {fmtOverdue(b.waitShift.minutes * 60_000)} ชดเชยรอรถจากคิวก่อน (เดิมคืน {fmtTime(b.waitShift.fromEnd)} น.)</dd>}
           </div>
           <div className="bg-white px-3.5 py-2.5">
             <dt className="text-[12px] text-muted">เวลาใช้จริง</dt>
@@ -479,7 +500,7 @@ function UsageDetail({ booking: b, car, driver, pickup }: { booking: Booking; ca
           </div>
         </dl>
         {/* คืนเกินกำหนด / ยังไม่คืนรถทั้งที่เลยเวลา */}
-        {late > 0 && (
+        {late >= 60_000 && (
           <div className="flex w-full items-start gap-3 rounded-xl bg-red-50 px-3.5 py-3 text-red-800">
             <AlarmClock className="mt-0.5 size-5 shrink-0 text-red-600" strokeWidth={1.9} />
             <div className="min-w-0 text-sm">

@@ -14,10 +14,11 @@ import { Link } from '../router'
 import { bookingService } from '../services/bookingService'
 import { branchService } from '../services/branchService'
 import { carName, carService, carSpot, gearLabel, maintenanceNote } from '../services/carService'
-import { fmtOverdue, isInUse, overdueMs, pickupState } from '../services/overdueRules'
+import { closedCarIds, fmtOverdue, isInUse, overdueMs, pickupState } from '../services/overdueRules'
 import { settingsService } from '../services/settingsService'
 import { userService } from '../services/userService'
 import type { Car } from '../types'
+import { LoadFailed } from '../components/LoadErrorBar'
 
 type Filter = 'all' | 'available' | 'maintenance'
 
@@ -26,7 +27,7 @@ export function FleetPage() {
   const [q, setQ] = useState('')
   const user = useCurrentUser()
   const fav = useFavoriteCars(user.id)
-  const { data, loading } = useQuery(async () => {
+  const { data, loading, error: loadError } = useQuery(async () => {
     const [cars, bookings, branches, settings, users] = await Promise.all([carService.list(), bookingService.listActive(), branchService.list(), settingsService.get(), userService.list()])
     const now = Date.now()
     // รถคันเดียวกันมีทั้งคนกำลังใช้และคิวที่ถึงเวลา → แสดงคนที่กำลังใช้ (เรียงคิวรอไว้ก่อน ให้รายการที่ใช้อยู่ทับ)
@@ -42,7 +43,7 @@ export function FleetPage() {
   })
   const [branchId, setBranchId] = useBookingBranch(data?.branches)
 
-  if (loading || !data) return <Loading />
+  if (!data) return loadError && !loading ? <LoadFailed message={loadError} /> : <Loading />
 
   const allBranches = branchId === ALL_BRANCHES
   const branchName = (id?: string | null) => data.branches.find((b) => b.id === id)?.name
@@ -138,7 +139,7 @@ export function FleetPage() {
         <div className="grid grid-cols-1 divide-y divide-line sm:grid-cols-2 sm:gap-x-5 sm:gap-y-8 sm:divide-y-0 lg:gap-x-6 xl:grid-cols-3">
           {cars.map((car) => {
             const cur = data.current.get(car.id)
-            const pickup = cur ? pickupState(cur, data.pickupCtx, data.noShowMinutes) : null
+            const pickup = cur ? pickupState(cur, data.pickupCtx, data.noShowMinutes, undefined, closedCarIds(data.cars)) : null
             const pickupDue = pickup?.kind === 'due' ? pickup : null
             const mine = !!cur && (cur.bookedById === user.id || cur.driverId === user.id)
             // ใครรอใช้ / กำลังใช้รถคันนี้ — แสดงชื่อผู้ขับ (ไม่พบ → ผู้จอง)

@@ -1,6 +1,6 @@
 import { ArrowRight, CalendarClock, ChevronRight, Eye, FileImage, History, Plus, Receipt, RotateCcw, type LucideIcon } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
-import { BOOKING_STATUS_LABEL, PICKUP_LABEL, pickupNote } from '../components/StatusBadge'
+import { BOOKING_STATUS_LABEL, PICKUP_LABEL, pickupLabel, pickupNote } from '../components/StatusBadge'
 import { AttachmentViewer } from '../components/Attachments'
 import { errorMessage, useToast } from '../components/Toast'
 import { Button, Input, LinkButton, Loading, Modal, PageHeader, Segmented } from '../components/ui'
@@ -12,7 +12,7 @@ import { Link, useLocation } from '../router'
 import { bookingService, distanceOf } from '../services/bookingService'
 import { carName, carService } from '../services/carService'
 import { fileService } from '../services/fileService'
-import { fmtOverdue, isInUse, OVERDUE_DEFAULTS, overdueMs, pickupState, type PickupState } from '../services/overdueRules'
+import { carBusyFor, closedCarIds, fmtOverdue, isInUse, OVERDUE_DEFAULTS, overdueMs, pickupState, type PickupState } from '../services/overdueRules'
 import { settingsService } from '../services/settingsService'
 import { ticketService, ticketStatusLabel } from '../services/ticketService'
 import { userService } from '../services/userService'
@@ -20,6 +20,7 @@ import type { Booking, Car, Ticket, User } from '../types'
 import { CarWaitNotice } from '../components/CarWaitNotice'
 import { CarUnavailableNotice } from '../components/CarUnavailableNotice'
 import { ReportTicketModal, TicketAckBox, TripInfo } from '../components/TicketPanel'
+import { LoadFailed } from '../components/LoadErrorBar'
 
 type Tab = 'queue' | 'history' | 'tickets'
 
@@ -48,19 +49,20 @@ export function MyBookingsPage() {
 
   // สถานะใกล้คืน / เกินกำหนด อัปเดตตามเวลาปัจจุบัน
   const now = useNow(30_000)
-  const { data, loading } = useQuery(async () => {
+  const { data, loading, error: loadError } = useQuery(async () => {
     const [bookings, cars, users, tickets, settings] = await Promise.all([bookingService.listForUser(user.id), carService.listAll(), userService.list(), ticketService.listForDriver(user.id), settingsService.get()])
     // คิวที่ถึงเวลารับรถแล้ว → ข้อมูลรถคันเดียวกัน (คนก่อนคืนรถหรือยัง) สำหรับสถานะ "ถึงเวลารับรถ / รอรถคืน"
     const pickupCtx = await bookingService.pickupContext(bookings)
     return { bookings, cars, users, tickets, settings, pickupCtx }
   }, [user.id])
 
-  if (loading || !data) return <Loading />
+  if (!data) return loadError && !loading ? <LoadFailed message={loadError} /> : <Loading />
 
   const carOf = (id: string) => data.cars.find((c) => c.id === id)
   const reminderMs = (data.settings.returnReminderMinutes ?? OVERDUE_DEFAULTS.returnReminderMinutes) * MIN
   const noShowMinutes = data.settings.noShowMinutes
-  const phase = (b: Booking) => phaseOf(b, now, reminderMs, pickupState(b, data.pickupCtx, noShowMinutes, now))
+  const closed = closedCarIds(data.cars)
+  const phase = (b: Booking) => phaseOf(b, now, reminderMs, pickupState(b, data.pickupCtx, noShowMinutes, now, closed))
   // คิวจอง: เกินกำหนด → กำลังใช้ → รอใช้รถ (ในกลุ่มเรียงตามเวลาเริ่มเหมือนเดิม) — ยังไม่คืนรถจะไม่ย้ายไปประวัติ
   const queue = data.bookings
     .filter((b) => b.status === 'upcoming' || isInUse(b))
@@ -91,7 +93,7 @@ export function MyBookingsPage() {
     <ul className="divide-y divide-line border-y border-line">
       {items.map((b) => {
         const car = carOf(b.carId)
-        return car ? <BookingRow key={b.id} booking={b} info={phase(b)} car={car} users={data.users} userId={user.id} onCancel={withCancel ? () => openCancel(b) : undefined} /> : null
+        return car ? <BookingRow key={b.id} booking={b} info={phase(b)} carBusy={carBusyFor(b, data.pickupCtx, now)} car={car} users={data.users} userId={user.id} onCancel={withCancel ? () => openCancel(b) : undefined} /> : null
       })}
     </ul>
   )
@@ -214,7 +216,8 @@ function phaseOf(b: Booking, now: number, reminderMs: number, pickup?: PickupSta
   if (b.status === 'upcoming' && pickup) return pickup.kind === 'due' ? { phase: 'pickup_due', ms: pickup.msLeft, pickup } : { phase: 'pickup_wait', ms: 0, pickup }
   if (isInUse(b)) {
     const remaining = new Date(b.end).getTime() - now
-    if (remaining < 0) return { phase: 'overdue', ms: -remaining }
+    // เกินกำหนดเมื่อเลยครบ 1 นาที (เหมือน isPastDue) — ไม่ขึ้น "เกิน 0 นาที"
+    if (remaining <= -60_000) return { phase: 'overdue', ms: -remaining }
     return { phase: remaining <= reminderMs ? 'due_soon' : 'running', ms: remaining }
   }
   if (b.status === 'completed') {
@@ -246,7 +249,7 @@ function StatusPill({ info, size = 'md' }: { info: PhaseInfo; size?: 'md' | 'sm'
   return (
     <span className={cn('inline-flex items-center rounded-full font-medium whitespace-nowrap', size === 'sm' ? 'h-5 px-2 text-[11px] leading-[1.5]' : 'h-6 px-2.5 text-[12px] leading-[1.5]', p.style)}>
       {p.dot && <span className={cn('mr-1.5 size-1.5 animate-pulse rounded-full', p.dot)} />}
-      {p.label}
+      {info.pickup ? pickupLabel(info.pickup) : p.label}
     </span>
   )
 }
@@ -279,7 +282,7 @@ function ListEmpty({ icon: Icon, title, description, action }: { icon: LucideIco
   )
 }
 
-function BookingRow({ booking: b, info, car, users, userId, onCancel }: { booking: Booking; info: PhaseInfo; car: Car; users: User[]; userId: string; onCancel?: () => void }) {
+function BookingRow({ booking: b, info, carBusy, car, users, userId, onCancel }: { booking: Booking; info: PhaseInfo; carBusy?: boolean; car: Car; users: User[]; userId: string; onCancel?: () => void }) {
   const driver = users.find((u) => u.id === b.driverId)
   const booker = users.find((u) => u.id === b.bookedById)
   const distance = distanceOf(b)
@@ -287,6 +290,11 @@ function BookingRow({ booking: b, info, car, users, userId, onCancel }: { bookin
   const proxy = b.driverId !== b.bookedById ? (b.bookedById === userId ? `จองแทน ${driver?.name ?? '-'}` : `${booker?.name ?? '-'} จองให้คุณ`) : null
   // แอดมินปิดซ่อมรถคันนี้หลังจองแล้ว → ไม่มีปุ่มเริ่มใช้รถ ให้เปลี่ยนรถหรือยกเลิกแทน
   const carDown = b.status === 'upcoming' && car.status === 'maintenance'
+  // ถึงเวลารับแล้วแต่คนก่อนหน้ายังไม่คืนรถ → ยังเริ่มไม่ได้ ปุ่มหลักเป็นดูสถานะรถ (ไม่ชวนกดเริ่มใช้รถ)
+  // รถยังไม่ว่างสำหรับคิวนี้ (มีคนใช้อยู่ / คิวก่อนหน้ารอรับก่อน — มีกล่องแจ้งรถแสดงอยู่) → ยังเริ่มไม่ได้ ปุ่มหลักเป็นดูสถานะรถ
+  const waitCar = info.phase === 'pickup_wait' || !!carBusy
+  const startLabel = waitCar ? 'ดูสถานะรถ' : 'เริ่มใช้รถ'
+  const startVariant = waitCar ? ('secondary' as const) : ('primary' as const)
 
   return (
     // คอม: 3 คอลัมน์ เวลา | ข้อมูล | ปุ่ม (ชิดขวา) ใช้ความกว้างจอเต็มที่
@@ -333,7 +341,7 @@ function BookingRow({ booking: b, info, car, users, userId, onCancel }: { bookin
           <div className="mt-3 flex flex-wrap gap-2 lg:hidden">
             {b.status === 'upcoming' && (
               <>
-                <LinkButton to={`/trip/${b.id}`} size="sm">เริ่มใช้รถ</LinkButton>
+                <LinkButton to={`/trip/${b.id}`} size="sm" variant={startVariant}>{startLabel}</LinkButton>
                 {/* ผู้ขับที่ถูกจองให้มีสิทธิ์เหมือนคนจอง: เริ่มใช้รถ แก้ไข ยกเลิก */}
                 <LinkButton to={`/book/${b.carId}?edit=${b.id}`} size="sm" variant="secondary">แก้ไข</LinkButton>
                 {onCancel && <Button size="sm" variant="ghost" onClick={onCancel} className="text-red-600 hover:bg-red-50">ยกเลิก</Button>}
@@ -351,7 +359,7 @@ function BookingRow({ booking: b, info, car, users, userId, onCancel }: { bookin
           <>
             {onCancel && <Button variant="ghost" onClick={onCancel} className="text-red-600 hover:bg-red-50">ยกเลิก</Button>}
             <LinkButton to={`/book/${b.carId}?edit=${b.id}`} variant="secondary">แก้ไข</LinkButton>
-            <LinkButton to={`/trip/${b.id}`}>เริ่มใช้รถ</LinkButton>
+            <LinkButton to={`/trip/${b.id}`} variant={startVariant}>{startLabel}</LinkButton>
           </>
         )}
         {isInUse(b) && <LinkButton to={`/trip/${b.id}`}>ไปหน้าระหว่างขับขี่</LinkButton>}

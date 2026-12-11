@@ -183,6 +183,9 @@ export const authService = {
     if (session) await deviceService.revoke(session.deviceId).catch(() => undefined)
     if (session?.provider === 'entra' && config.entra.enabled) {
       const pca = await getMsal()
+      // ลบ token ที่เก็บไว้ในเครื่องด้วย (เครื่องที่ใช้ร่วมกัน คนถัดไปจะใช้ token เดิมต่อไม่ได้)
+      // ไม่ออกจากระบบ Microsoft ทั้งเครื่อง — แอปอื่นของบริษัทในเครื่องยังล็อกอินอยู่
+      await pca.clearCache().catch(() => undefined)
       pca.setActiveAccount(null)
     }
   },

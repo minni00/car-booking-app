@@ -23,6 +23,11 @@ export function holdUpload(blob: Blob, name: string): string {
   return url
 }
 
+/** ไฟล์ที่พักไว้ของลิงก์ชั่วคราว (ใช้เก็บร่างฟอร์มลงเครื่อง) — ไม่ใช่ลิงก์ชั่วคราว = undefined */
+export function heldFile(url: string): { blob: Blob; name: string } | undefined {
+  return pending.get(url)
+}
+
 function collect(value: unknown, out: Set<string>): void {
   if (typeof value === 'string') {
     if (pending.has(value)) out.add(value)

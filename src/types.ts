@@ -143,6 +143,8 @@ export interface FuelLog {
   liters?: number
   /** เลขไมล์ตอนเติม (บังคับ · รายการเก่าอาจไม่มี) */
   mileage?: number
+  /** ผู้ขับกดยืนยันเลขไมล์ที่สูงกว่าปกติเอง */
+  mileageConfirmed?: boolean
   /** รูปหน้าปัดเลขไมล์ตอนเติม */
   odometerPhoto?: Attachment | null
   /** รูปใบเสร็จ/สลิป */
@@ -193,6 +195,9 @@ export interface Booking {
   endGps?: GeoPoint | null
   startMileage?: number
   endMileage?: number
+  /** ผู้ขับกดยืนยันเลขไมล์ที่สูงกว่าปกติเอง (แอดมินได้รับแจ้งให้ตรวจ) */
+  startMileageConfirmed?: boolean
+  endMileageConfirmed?: boolean
   startPhotos?: Attachment[]
   endPhotos?: Attachment[]
   returnParkingSpot?: string
@@ -224,6 +229,11 @@ export interface Booking {
   overdueSince?: string | null
   /** นาทีที่คืนเกินกำหนด (บันทึกตอนคืนรถ) */
   overdueMinutes?: number | null
+  /**
+   * เลื่อนเวลาคืน (end) ชดเชยเวลาที่ต้องรอรถ เพราะผู้ใช้คิวก่อนหน้าคืนรถหลังเวลาเริ่มของคิวนี้
+   * บันทึกตอนเริ่มใช้รถ · fromEnd = เวลาคืนก่อนเลื่อน · prevBookingId = คิวที่คืนรถช้า
+   */
+  waitShift?: { minutes: number; fromEnd: string; prevBookingId: string } | null
   alerts?: TripAlerts
 
   // --- ยกเลิก ---
@@ -376,6 +386,8 @@ export type EmailKind =
   | 'no_show'
   | 'car_problem'
   | 'issue_reported'
+  /** ผู้ขับยืนยันเลขไมล์ที่สูงกว่าปกติเอง → แอดมินตรวจกับรูปหน้าปัด */
+  | 'mileage_confirmed'
   /** พนักงานบันทึกใบสั่งเอง → แจ้งแอดมิน (bookingId = การจองที่โดนใบสั่ง) */
   | 'ticket_reported'
   | 'ticket_disputed'

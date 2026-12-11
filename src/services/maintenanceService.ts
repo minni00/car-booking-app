@@ -1,4 +1,5 @@
 import { daysUntil } from '../lib/date'
+import { rebaseEdit } from './concurrency'
 import type { Car, MaintenanceRecord, MaintenanceType, Settings } from '../types'
 import { auditService } from './auditService'
 import { db, newId } from './dataSource'
@@ -63,8 +64,9 @@ export const maintenanceService = {
     return rec
   },
 
-  async update(id: string, input: MaintenanceInput): Promise<MaintenanceRecord> {
+  async update(id: string, input: MaintenanceInput, base?: object): Promise<MaintenanceRecord> {
     await requireStaff()
+    input = rebaseEdit(input, base, await db.get('maintenance', id), 'รายการซ่อม')
     validate(input)
     const before = await db.get('maintenance', id)
     const rec = await db.update('maintenance', id, input)

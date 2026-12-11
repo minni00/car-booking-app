@@ -31,7 +31,8 @@ const VARIANT: Record<Variant, string> = {
   danger: 'bg-white text-red-600 ring-1 ring-inset ring-line hover:ring-red-300 hover:bg-red-50/50',
 }
 const SIZE: Record<Size, string> = {
-  sm: 'h-8 px-3 text-[13px] rounded-md gap-1.5',
+  // sm สูง 32px ตามดีไซน์ แต่พื้นที่แตะขยายบนล่างเป็น 44px (มาตรฐานจอสัมผัส) ด้วย ::after
+  sm: "relative h-8 px-3 text-[13px] rounded-md gap-1.5 after:absolute after:-inset-y-1.5 after:inset-x-0 after:content-['']",
   md: 'h-11 px-4 text-[15px] rounded-lg gap-2',
   lg: 'h-12 px-5 text-[15px] rounded-lg gap-2',
 }
@@ -224,14 +225,15 @@ export function Modal({ open, onClose, title, children, footer, size = 'md' }: {
   if (!open) return null
   // ทุกขนาดจอ: หน้าต่างอยู่กลางจอ (แบบเว็บคอม) — มือถือเว้นขอบ 12px
   // overflow-clip (ไม่ใช่ hidden): กันเบราว์เซอร์เลื่อนกรอบหน้าต่างเองตอนโฟกัสช่องเลือกไฟล์ที่ซ่อนไว้ — เดิมหัว/ปุ่มด้านล่างเลื่อนขึ้นแล้วเลื่อนกลับไม่ได้
-  // createPortal → body: หน้าต่างที่เปิดจากในตาราง (เช่น ปุ่มลบในคอลัมน์ที่ตรึงขวา) ไม่ถูกแถวอื่นทับ และไม่รับรูปแบบตัวอักษร/ตัดบรรทัดของช่องตาราง
+  // createPortal → #frame (นอกเนื้อหาหน้า): หน้าต่างที่เปิดจากในตาราง (เช่น ปุ่มลบในคอลัมน์ที่ตรึงขวา) ไม่ถูกแถวอื่นทับ และไม่รับรูปแบบตัวอักษร/ตัดบรรทัดของช่องตาราง
+  // ต้องอยู่ใน #frame ไม่ใช่ body: จอสัมผัสแนวนอน (html.tl) ย่อกรอบแอป และความสูงหน้าต่างอิงกรอบนั้น — ถ้าอยู่นอกกรอบ หัว/ปุ่มบันทึกจะล้นจอ
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] md:p-6" role="dialog" aria-modal="true">
       <div className="absolute inset-0 bg-ink/30 backdrop-blur-[2px]" onClick={onClose} />
       <div className={cn('relative flex max-h-[92dvh] w-full flex-col overflow-clip rounded-2xl border border-line bg-white shadow-[0_20px_60px_rgba(11,31,58,0.18)] md:rounded-xl', size === 'lg' ? 'max-w-3xl' : 'max-w-lg')}>
         <div className="flex items-center justify-between gap-3 px-5 pt-4 pb-3">
           <h2 className="text-lg font-semibold">{title}</h2>
-          <button type="button" onClick={onClose} className="-mr-2 grid size-9 place-items-center rounded-md text-muted hover:bg-paper hover:text-ink" aria-label="ปิด">
+          <button type="button" onClick={onClose} className="relative -mr-2 grid size-9 place-items-center rounded-md text-muted after:absolute after:-inset-1 after:content-[''] hover:bg-paper hover:text-ink" aria-label="ปิด">
             <X className="size-5" strokeWidth={1.75} />
           </button>
         </div>
@@ -239,7 +241,7 @@ export function Modal({ open, onClose, title, children, footer, size = 'md' }: {
         {footer && <div className="flex flex-col-reverse gap-2 border-t border-line px-5 py-3 sm:flex-row sm:justify-end">{footer}</div>}
       </div>
     </div>,
-    document.body,
+    document.getElementById('frame') ?? document.body,
   )
 }
 

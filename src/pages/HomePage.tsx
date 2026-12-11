@@ -18,7 +18,8 @@ import { carName, carService } from '../services/carService'
 import { isInUse } from '../services/overdueRules'
 import { settingsService } from '../services/settingsService'
 import { userService } from '../services/userService'
-import type { Booking, Car } from '../types'
+import type { Booking, Car, User } from '../types'
+import { LoadFailed } from '../components/LoadErrorBar'
 
 /**
  * หน้าแรก (Mobile-first)
@@ -28,7 +29,7 @@ import type { Booking, Car } from '../types'
 export function HomePage() {
   const user = useCurrentUser()
   const fav = useFavoriteCars(user.id)
-  const { data, loading } = useQuery(async () => {
+  const { data, loading, error: loadError } = useQuery(async () => {
     const today = toDateKey()
     const [cars, settings, mine, users, branches] = await Promise.all([
       carService.list(),
@@ -54,7 +55,7 @@ export function HomePage() {
   // สาขาที่เลือกไว้ตอนจอง (หน้าเลือกรถ) — ใช้กรองรถว่าง
   const [branchId] = useBookingBranch(data?.branches)
 
-  if (loading || !data) return <Loading />
+  if (!data) return loadError && !loading ? <LoadFailed message={loadError} /> : <Loading />
 
   const { cars, next, mine, users, inUseIds, span, today } = data
   const nextCar = next && cars.find((c) => c.id === next.carId)
@@ -112,7 +113,7 @@ export function HomePage() {
         <section className="mt-7">
           <SectionHead title={next && isInUse(next) ? 'รายการใช้รถปัจจุบัน' : 'รายการถัดไป'} />
           {next && nextCar ? (
-            <BoardingPass booking={next} car={nextCar} driver={users.find((u) => u.id === next.driverId)} currentUserId={user.id} />
+            <BoardingPass booking={next} car={nextCar} driver={users.find((u) => u.id === next.driverId)} booker={users.find((u) => u.id === next.bookedById)} currentUserId={user.id} />
           ) : (
             <Link to="/fleet" className="flex items-center gap-4 rounded-2xl border border-dashed border-brand/25 px-4 py-5 active:bg-brand-soft">
               <span className="grid size-11 shrink-0 place-items-center rounded-full bg-brand text-white">
@@ -143,7 +144,7 @@ export function HomePage() {
             <SectionHead title="รายการจองถัดไป" action={{ to: '/bookings', label: 'ทั้งหมด' }} />
             <ul className="divide-y divide-line rounded-2xl border border-line">
               {laterQueue.map((b) => (
-                <QueueRow key={b.id} booking={b} car={cars.find((c) => c.id === b.carId)} />
+                <QueueRow key={b.id} booking={b} car={cars.find((c) => c.id === b.carId)} proxy={proxyLabel(b, user.id, users)} />
               ))}
             </ul>
           </section>
@@ -221,7 +222,14 @@ function AvailableCarTile({ car, hours, span }: { car: Car; hours: number; span:
   )
 }
 
-function QueueRow({ booking: b, car }: { booking: Booking; car?: Car }) {
+/** จองแทน: ผู้จองเห็น "จองแทน X" · ผู้ขับเห็น "X จองให้คุณ" (ข้อความเดียวกับหน้าการจองของฉัน) */
+function proxyLabel(b: Booking, userId: string, users: User[]): string | null {
+  if (b.driverId === b.bookedById) return null
+  const name = (id: string) => users.find((u) => u.id === id)?.name ?? '-'
+  return b.bookedById === userId ? `จองแทน ${name(b.driverId)}` : `${name(b.bookedById)} จองให้คุณ`
+}
+
+function QueueRow({ booking: b, car, proxy }: { booking: Booking; car?: Car; proxy?: string | null }) {
   const d = parseDateKey(toDateKey(b.start))
   return (
     <li>
@@ -238,6 +246,7 @@ function QueueRow({ booking: b, car }: { booking: Booking; car?: Car }) {
             </span>
             {car && ` · ${car.plate}`}
           </p>
+          {proxy && <p className="truncate text-[12px] text-muted">{proxy}</p>}
         </div>
         <ChevronRight className="size-5 shrink-0 text-muted" />
       </Link>

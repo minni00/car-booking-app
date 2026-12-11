@@ -1,4 +1,5 @@
 import type { Branch, Car } from '../types'
+import { rebaseEdit } from './concurrency'
 import { provinceCode } from '../lib/provinces'
 import { auditService } from './auditService'
 import { db, newId } from './dataSource'
@@ -57,8 +58,9 @@ export const branchService = {
     return branch
   },
 
-  async update(id: string, raw: BranchInput): Promise<Branch> {
+  async update(id: string, raw: BranchInput, base?: object): Promise<Branch> {
     await requireStaff()
+    raw = rebaseEdit(raw, base, await db.get('branches', id), 'ข้อมูลสาขา')
     const input = await withCode(raw, id)
     await validate(input, id)
     const before = await db.get('branches', id)

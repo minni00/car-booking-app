@@ -14,7 +14,10 @@ export function downloadBlob(filename: string, blob: Blob): void {
 
 // ---------- CSV (เปิดใน Excel ภาษาไทยได้ด้วย UTF-8 BOM) ----------
 function csvCell(v: unknown): string {
-  const s = v == null ? '' : String(v)
+  let s = v == null ? '' : String(v)
+  // กันสูตรอันตรายใน Excel (CSV injection) — ข้อความที่ผู้ใช้พิมพ์ขึ้นต้นด้วย = + - @ จะถูกมองเป็นสูตร
+  // ตัวเลขติดลบปกติ (เช่น -120) ไม่ต้องแปลง
+  if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = `'${s}`
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
 
@@ -33,7 +36,7 @@ const icsDate = (iso: string) => {
 const icsText = (s: string) =>
   s
     .replace(/\\/g, '\\\\')
-    .replace(/\n/g, '\\n')
+    .replace(/\r\n?|\n/g, '\\n')
     .replace(/[,;]/g, (m) => `\\${m}`)
 
 export function downloadICS(booking: Booking, car: Car, driver?: User): void {

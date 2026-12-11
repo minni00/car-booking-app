@@ -14,6 +14,7 @@ import type { Car, MaintenanceRecord, MaintenanceType } from '../../types'
 import { useBranchScope } from './branchScope'
 import { CloseForMaintenanceModal } from './CloseForMaintenanceModal'
 import { DeleteButton, ExportButton, ExportPreviewModal, MobileActions, MobileCard, ServiceDueBox, Table, Td } from './shared'
+import { LoadFailed } from '../../components/LoadErrorBar'
 
 type Editing = { record: MaintenanceRecord | null; preset?: Partial<MaintenanceInput> }
 
@@ -23,12 +24,12 @@ export function MaintenanceTab() {
   const [exportOpen, setExportOpen] = useState(false)
   // ปิดซ่อมจากการแจ้งเตือนเช็กระยะ → เปิดหน้าต่างถามเหตุผล (เลือก "เช็กระยะ" ไว้ให้)
   const [closing, setClosing] = useState<Car | null>(null)
-  const { data, loading } = useQuery(async () => {
+  const { data, loading, error: loadError } = useQuery(async () => {
     const [records, cars, settings] = await Promise.all([maintenanceService.list(), carService.listAll(), settingsService.get()])
     return { records, cars, settings, alerts: maintenanceService.alerts(cars.filter((c) => !c.removedAt), settings) }
   })
 
-  if (loading || !data) return <Loading />
+  if (!data) return loadError && !loading ? <LoadFailed message={loadError} /> : <Loading />
   const { settings } = data
   const cars = scopeCars(data.cars)
   const records = scopeByCar(data.records, cars)
@@ -214,7 +215,7 @@ function MaintenanceFormModal({ editing, cars, intervalKm, onClose }: { editing:
     setError(null)
     try {
       const input = { ...form, nextDueDate: needsDue ? form.nextDueDate : undefined }
-      if (r) await maintenanceService.update(r.id, input)
+      if (r) await maintenanceService.update(r.id, input, r)
       else await maintenanceService.create(input)
       toast(r ? 'บันทึกการแก้ไขแล้ว' : 'บันทึกซ่อมบำรุงแล้ว')
       onClose()

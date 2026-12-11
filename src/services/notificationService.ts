@@ -6,7 +6,7 @@ import { db, getAuthToken, newId } from './dataSource'
 import { maintenanceService } from './maintenanceService'
 import { isStaffRole } from './roles'
 import { settingsService } from './settingsService'
-import { noticeContent, type TripNotice } from './overdueRules'
+import { nextQueueOf, noticeContent, type TripNotice } from './overdueRules'
 
 /**
  * แจ้งเตือน — แจ้งผ่านแอปเป็นหลัก (ไม่ส่งอีเมล): บันทึกลงตาราง notifications 1 แถวต่อผู้รับ
@@ -18,7 +18,7 @@ import { noticeContent, type TripNotice } from './overdueRules'
 export type { EmailKind, EmailMessage }
 
 /** แจ้งเตือนที่ส่งถึงแอดมิน/ผู้ดูแลเท่านั้น (กระดิ่งพาไปหน้าแอดมิน) */
-export const ADMIN_KINDS: ReadonlySet<EmailKind> = new Set<EmailKind>(['no_show', 'car_problem', 'issue_reported', 'ticket_reported', 'ticket_disputed', 'maintenance_due', 'maintenance_overdue'])
+export const ADMIN_KINDS: ReadonlySet<EmailKind> = new Set<EmailKind>(['car_returned', 'no_show', 'car_problem', 'issue_reported', 'mileage_confirmed', 'ticket_reported', 'ticket_disputed', 'maintenance_due', 'maintenance_overdue'])
 /** แจ้งเตือนเรื่องรถ (ไม่ผูกกับการจอง) — กระดิ่งพาไปแท็บซ่อมบำรุง */
 export const MAINTENANCE_KINDS: ReadonlySet<EmailKind> = new Set<EmailKind>(['maintenance_due', 'maintenance_overdue'])
 
@@ -187,8 +187,6 @@ export const notificationService = {
       prev.driverId !== b.driverId ? db.get('users', prev.driverId) : Promise.resolve(undefined),
       editedById ? db.get('users', editedById) : Promise.resolve(undefined),
     ])
-    const r = others([booker, driver, prevDriver])
-    if (!r) return null
     const changes: Array<[string, string]> = []
     if (prev.start !== b.start || prev.end !== b.end) changes.push(['เวลา', `${range(prev)} → ${range(b)}`])
     if (prevCar) changes.push(['รถ', `${carLabel(prevCar)} → ${carLabel(car)}`])
@@ -197,6 +195,20 @@ export const notificationService = {
     if (prev.passengers !== b.passengers) changes.push(['ผู้โดยสาร', `${b.passengers} คน`])
     if ((prev.destination?.label ?? '') !== (b.destination?.label ?? '')) changes.push(['ปลายทาง', b.destination?.label || 'ไม่ระบุ'])
     if (!changes.length) return null
+    // เปลี่ยนผู้ขับ: คนใหม่ได้ "มีการจองรถให้คุณ" · คนเดิมได้ "คุณไม่ได้เป็นผู้ขับแล้ว" — ข้อความ "แก้ไขการจอง" ถึงผู้จอง (และผู้ขับถ้าคนเดิม)
+    if (prevDriver) {
+      const rows: Array<[string, string]> = [['รถ', carLabel(car)], ['วันเวลา', range(b)], ['วัตถุประสงค์', b.purpose], ['จุดจอดรถ', car?.parkingSpot ?? '-'], ['จุดรับกุญแจ', car?.keyLocation ?? '-']]
+      if (driver?.email && driver.id !== booker?.id) {
+        const m = render({ heading: 'มีการจองรถให้คุณ', intro: `คุณ${by?.name ?? booker?.name ?? '-'} เปลี่ยนให้คุณเป็นผู้ขับของการจองนี้`, rows, note: 'ระบบจะเตือนก่อนเวลารับรถ 30 นาที · หากไม่เริ่มใช้รถภายในเวลาที่กำหนด ระบบจะตัดสิทธิ์และปล่อยคิวอัตโนมัติ', bookingId: b.id })
+        await deliver({ kind: 'booking_updated', bookingId: b.id, to: [driver.email], cc: [], subject: `[FleetGo MCS] ${by?.name ?? booker?.name ?? '-'} จองรถให้คุณ · ${car?.plate ?? ''} ${range(b)}`, html: m.html, text: m.text })
+      }
+      if (prevDriver.email && prevDriver.id !== booker?.id) {
+        const m = render({ heading: 'คุณไม่ได้เป็นผู้ขับการจองนี้แล้ว', intro: `คุณ${by?.name ?? booker?.name ?? '-'} เปลี่ยนผู้ขับเป็นคุณ${driver?.name ?? '-'} · คุณไม่ต้องไปรับรถตามการจองนี้`, rows: [['รถ', carLabel(car)], ['วันเวลา', range(b)], ['ผู้ขับคนใหม่', driver?.name ?? '-']], bookingId: b.id })
+        await deliver({ kind: 'booking_updated', bookingId: b.id, to: [prevDriver.email], cc: [], subject: `[FleetGo MCS] คุณไม่ได้เป็นผู้ขับแล้ว · ${car?.plate ?? ''} ${range(b)} โดย ${by?.name ?? booker?.name ?? '-'}`, html: m.html, text: m.text })
+      }
+    }
+    const r = others(prevDriver ? [booker, driver?.id === booker?.id ? driver : undefined] : [booker, driver])
+    if (!r) return null
     const { html, text } = render({
       heading: 'แก้ไขรายละเอียดการจองแล้ว',
       intro: `การจองของคุณถูกแก้ไข${by ? `โดย คุณ${by.name}` : ''}`,
@@ -237,10 +249,26 @@ export const notificationService = {
     return toAdmins({
       kind: 'no_show',
       bookingId: b.id,
-      subject: `[FleetGo MCS] ผู้จองไม่มารับรถ · ${driver?.name ?? booker?.name ?? '-'} · ${car?.plate ?? ''}`,
-      heading: 'ผู้จองไม่มารับรถ (No-Show)',
-      intro: `ไม่มีการเริ่มใช้รถภายในเวลาที่กำหนด ระบบตัดสิทธิ์และปล่อยคิวแล้ว`,
-      rows: [['รถ', carLabel(car)], ['เวลาจอง', range(b)], ['ผู้จอง', booker?.name ?? '-'], ['ผู้ขับขี่', driver?.name ?? '-']],
+      // จองแทน: ชื่อคือผู้ขับ (คนที่ต้องมารับรถ) + บอกผู้จอง
+      subject: `[FleetGo MCS] ไม่มารับรถ · ${driver?.name ?? booker?.name ?? '-'} · ${car?.plate ?? ''}${booker && driver && booker.id !== driver.id ? ` · จองโดย ${booker.name}` : ''}`,
+      heading: 'ไม่มารับรถ (No-Show)',
+      intro: `${driver?.name ?? booker?.name ?? '-'} ไม่เริ่มใช้รถภายในเวลาที่กำหนด ระบบตัดสิทธิ์และปล่อยคิวแล้ว`,
+      rows: [['รถ', carLabel(car)], ['เวลาจอง', range(b)], ['ผู้ขับขี่', driver?.name ?? '-'], ...(booker && driver && booker.id !== driver.id ? [['จองโดย', booker.name] as [string, string]] : [])],
+    })
+  },
+
+  /** รถที่แจ้งแอดมินว่าเกินเวลาไปแล้ว ถูกคืนแล้ว → แอดมิน (ปิดเรื่อง ไม่ต้องตามต่อ) */
+  async overdueReturned(b: Booking): Promise<Sent | null> {
+    const { car, driver, booker } = await context(b)
+    const late = b.overdueMinutes ?? 0
+    const lateText = late >= 60 ? `${Math.floor(late / 60)} ชม. ${late % 60} นาที` : `${late} นาที`
+    return toAdmins({
+      kind: 'car_returned',
+      bookingId: b.id,
+      subject: `[FleetGo MCS] คืนรถแล้ว · ${driver?.name ?? booker?.name ?? '-'} · ${car?.plate ?? ''} · ช้า ${lateText}`,
+      heading: 'คืนรถแล้ว (หลังเกินเวลา)',
+      intro: `${driver?.name ?? booker?.name ?? '-'} คืนรถแล้ว ช้ากว่ากำหนด ${lateText}`,
+      rows: [['รถ', carLabel(car)], ['เวลาคืนตามกำหนด', `${fmtTime(b.end)} น.`], ['คืนจริง', b.actualEnd ? `${fmtTime(b.actualEnd)} น.` : '-'], ['เหตุผล', b.endNote || '-']],
     })
   },
 
@@ -255,6 +283,22 @@ export const notificationService = {
       intro: `${driver?.name ?? booker?.name ?? '-'} แจ้งปัญหา/รอยบนรถ${when === 'start' ? 'ตอนเริ่มใช้รถ' : 'ตอนคืนรถ'}`,
       rows: [['รถ', carLabel(car)], ['รายละเอียด', issue.note], ['รูปประกอบ', `${issue.photos.length} รูป`]],
       note: 'ดูรูปได้ที่ แอดมิน → บันทึกการใช้รถ → ดูรายละเอียด',
+    })
+  },
+
+  /** ผู้ขับยืนยันเลขไมล์ที่สูงกว่าปกติเอง → แอดมินตรวจกับรูปหน้าปัด (แก้ได้ถ้าพิมพ์ผิด) */
+  async mileageConfirmed(b: Booking, when: 'start' | 'fuel' | 'return', from: number, mileage: number): Promise<Sent | null> {
+    const { car, driver, booker } = await context(b)
+    const label = when === 'start' ? 'ตอนเริ่มใช้รถ' : when === 'fuel' ? 'ตอนเติมน้ำมัน' : 'ตอนคืนรถ'
+    const km = (n: number) => `${n.toLocaleString('th-TH')} กม.`
+    return toAdmins({
+      kind: 'mileage_confirmed',
+      bookingId: b.id,
+      subject: `[FleetGo MCS] เลขไมล์สูงกว่าปกติ · ${car?.plate ?? ''} (${label})`,
+      heading: 'ผู้ขับยืนยันเลขไมล์ที่สูงกว่าปกติ',
+      intro: `${driver?.name ?? booker?.name ?? '-'} กดยืนยันว่าเลขไมล์${label}ถูกต้อง แม้สูงกว่าเลขล่าสุดมาก`,
+      rows: [['รถ', carLabel(car)], ['เลขไมล์ล่าสุด', km(from)], ['เลขไมล์ที่บันทึก', km(mileage)], ['ต่างกัน', km(mileage - from)]],
+      note: 'ตรวจกับรูปหน้าปัดที่ แอดมิน → บันทึกการใช้รถ → ดูรายละเอียด · ถ้าพิมพ์ผิด แก้เลขไมล์รถได้ที่แท็บรถ',
     })
   },
 
@@ -291,7 +335,11 @@ export const notificationService = {
   /** แจ้งเตือนตามเวลา (ถึงผู้ขับ): ก่อนรับรถ 30 นาที · ก่อนคืน 30 นาที · เกินเวลา (+แอดมิน) · เวลาจองทับซ้อน (ผู้ขับคิวถัดไป) */
   async tripAlert(n: TripNotice, b: Booking, related?: Booking): Promise<Sent | null> {
     const [{ car, booker, driver }, users, overDriver, settings] = await Promise.all([context(b), db.list('users'), related ? db.get('users', related.driverId) : Promise.resolve(undefined), settingsService.get()])
-    const c = noticeContent(n, { booking: b, related, carLabel: carLabel(car), driverName: driver?.name ?? booker?.name ?? '', overdueDriverName: overDriver?.name, parkingSpot: car?.parkingSpot, keyLocation: car?.keyLocation, noShowMinutes: settings.noShowMinutes, overdueNotifyMinutes: settings.overdueNotifyMinutes })
+    // เกินเวลา: บอกคิวถัดไปที่รอรถคันนี้ (ผู้ขับ + ผู้จองถ้าจองแทน)
+    const q = n.kind === 'overdue' || n.kind === 'overdue_repeat' ? nextQueueOf(b, await db.list('bookings', { carId: b.carId, status: 'upcoming' })) : undefined
+    const nameOf = (id: string) => users.find((u) => u.id === id)?.name ?? '-'
+    const nextQueue = q && { start: q.start, driverName: nameOf(q.driverId), bookerName: q.bookedById !== q.driverId ? nameOf(q.bookedById) : undefined }
+    const c = noticeContent(n, { booking: b, related, nextQueue, carLabel: carLabel(car), driverName: driver?.name ?? booker?.name ?? '', overdueDriverName: overDriver?.name, parkingSpot: car?.parkingSpot, keyLocation: car?.keyLocation, noShowMinutes: settings.noShowMinutes, overdueNotifyMinutes: settings.overdueNotifyMinutes })
     // ส่งถึงผู้ขับ (คนที่ใช้รถจริง) — ไม่มีอีเมลผู้ขับค่อยส่งถึงผู้จอง
     const user = driver?.email ? driver : booker
     const admins = c.audience === 'driver_admins' ? users.filter((u) => isStaffRole(u.role) && u.email).map((u) => u.email) : []
@@ -299,8 +347,35 @@ export const notificationService = {
     const cc = admins.filter((e) => !to.includes(e))
     if (!to.length && !cc.length) return null
     const { html, text } = render({ heading: c.heading, intro: c.intro, rows: c.rows, note: c.note, bookingId: b.id })
-    const kind: EmailKind = n.kind === 'overdue' || n.kind === 'overdue_repeat' || n.kind === 'next_booking_delayed' ? 'trip_alert' : 'trip_reminder'
+    const kind: EmailKind = n.kind === 'overdue' || n.kind === 'overdue_repeat' || n.kind === 'next_booking_delayed' || n.kind === 'next_booking_shifted' ? 'trip_alert' : 'trip_reminder'
     return deliver({ kind, bookingId: b.id, to: to.length ? to : cc, cc: to.length ? cc : [], subject: c.subject, html, text })
+  },
+
+  /**
+   * รถว่างแล้ว ถึงคิวถัดไปที่รออยู่ (ถึงเวลารับรถแล้ว) → แจ้งให้มารับรถ
+   * how: returned = คนก่อนคืนรถ · no_show = คิวก่อนหน้าไม่มารับ ถูกตัดสิทธิ์ · cancelled = คิวก่อนหน้ายกเลิก/เปลี่ยนรถ
+   */
+  async carReturned(next: Booking, prev: Booking, how: 'returned' | 'no_show' | 'cancelled' = 'returned'): Promise<Sent | null> {
+    const [{ car, booker, driver }, prevDriver, settings] = await Promise.all([context(next), db.get('users', prev.driverId), settingsService.get()])
+    // ถึงผู้ขับคนเดียว (คนที่ต้องไปรับรถ) — ผู้จองแทนไม่ต้องได้ "ถึงคิวของคุณ" · ไม่มีอีเมลผู้ขับค่อยส่งถึงผู้จอง
+    const user = driver?.email ? driver : booker
+    if (!user?.email) return null
+    const r = { to: [user.email], cc: [] as string[] }
+    const { html, text } = render({
+      heading: how === 'returned' ? 'รถคืนแล้ว ถึงคิวของคุณ' : 'ถึงคิวของคุณแล้ว',
+      intro:
+        how === 'returned'
+          ? `${prevDriver?.name ?? 'ผู้ใช้ก่อนหน้า'} คืนรถแล้ว เริ่มใช้รถได้เลย ภายใน ${settings.noShowMinutes} นาที (ระบบเลื่อนเวลาคืนชดเชยเวลาที่รอให้อัตโนมัติ)`
+          : `คิวก่อนหน้า (${prevDriver?.name ?? '-'}) ${how === 'no_show' ? 'ไม่มารับรถ ระบบปล่อยคิวแล้ว' : 'ยกเลิกหรือเปลี่ยนรถแล้ว'} เริ่มใช้รถได้เลย ภายใน ${settings.noShowMinutes} นาที (ระบบเลื่อนเวลาคืนชดเชยเวลาที่รอให้อัตโนมัติ)`,
+      rows: [
+        ['รถ', carLabel(car)],
+        ['เวลาจอง', `${fmtDateShort(next.start)} · ${fmtTime(next.start)}–${fmtTime(next.end)} น.`],
+        ['จุดจอด', prev.returnParkingSpot || car?.parkingSpot || '-'],
+        ['รับกุญแจที่', prev.returnKeyLocation || car?.keyLocation || '-'],
+      ],
+      bookingId: next.id,
+    })
+    return deliver({ kind: 'trip_reminder', bookingId: next.id, ...r, subject: `[FleetGo MCS] ${how === 'returned' ? 'รถคืนแล้ว ถึงคิวของคุณ' : 'ถึงคิวของคุณแล้ว'} · ${car?.plate ?? ''}`, html, text })
   },
 
   /** แอดมินบันทึกใบสั่งจราจร → แจ้งผู้ขับที่ระบบจับคู่ได้จากเวลาเกิดเหตุ */

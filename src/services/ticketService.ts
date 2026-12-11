@@ -1,4 +1,5 @@
 import type { Booking, Ticket } from '../types'
+import { rebaseEdit } from './concurrency'
 import { auditService } from './auditService'
 import { db, newId, type ListQuery } from './dataSource'
 import { fmtDateShort, fmtTime } from '../lib/date'
@@ -140,8 +141,9 @@ export const ticketService = {
     return ticket
   },
 
-  async update(id: string, input: TicketInput): Promise<Ticket> {
+  async update(id: string, input: TicketInput, base?: object): Promise<Ticket> {
     await requireStaff()
+    input = rebaseEdit(input, base, await db.get('tickets', id), 'ใบสั่ง')
     validate(input)
     const m = await matchDriver(input.carId, input.occurredAt)
     const before = await db.get('tickets', id)

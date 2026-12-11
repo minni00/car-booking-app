@@ -1,4 +1,4 @@
-import { AlarmClock, ArrowLeft, Check, Clock, ExternalLink, Flag, KeyRound, MapPin, Phone, PhoneCall, Play, TimerReset, TriangleAlert, Wrench } from 'lucide-react'
+import { AlarmClock, ArrowLeft, Check, Clock, ExternalLink, Flag, Hourglass, KeyRound, MapPin, Phone, PhoneCall, Play, TimerReset, TriangleAlert, Wrench } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { MultiPhotoInput, PhotoInput, PhotoSlots } from '../components/Attachments'
 import { FuelLogList, FuelLogPanel } from '../components/FuelLogPanel'
@@ -17,11 +17,14 @@ import { getCurrentPosition } from '../lib/geo'
 import { cn, fmtBaht, fmtKm } from '../lib/format'
 import { fuelLogs, fuelSummary, fuelWord } from '../lib/fuel'
 import { useQuery } from '../lib/useQuery'
+import { clearDraft, hasDraft, useTripDraft } from '../lib/tripDraft'
+import { onBackButton } from '../lib/backButton'
 import { Link, useLocation } from '../router'
 import { bookingService, distanceOf } from '../services/bookingService'
+import { MileageWarning, useMileageCheck } from '../components/MileageCheck'
 import { carName, carService, carSpot, gearLabel } from '../services/carService'
-import { fmtBangkok, fmtOverdue, isInUse, OVERDUE_DEFAULTS, overdueMs, pickupState, type PickupState } from '../services/overdueRules'
-import { PICKUP_LABEL, pickupNote } from '../components/StatusBadge'
+import { closedCarIds, fmtBangkok, fmtOverdue, isInUse, isPastDue, OVERDUE_DEFAULTS, overdueMs, pickupState, queueAhead, type PickupState } from '../services/overdueRules'
+import { pickupLabel, pickupNote } from '../components/StatusBadge'
 import { fleetContact, settingsService } from '../services/settingsService'
 import { userService } from '../services/userService'
 import type { Attachment, Booking, BookingStatus, Car, Destination, GeoPoint, Settings, TripIssue, User } from '../types'
@@ -37,6 +40,14 @@ export function TripPage({ bookingId }: { bookingId: string }) {
   const { search } = useLocation()
   const returnToHistory = search.get('from') === 'history'
   const [returning, setReturning] = useState(false)
+  // กรอกขั้นคืนรถค้างไว้ (แอปรีโหลดตอนเปิดกล้อง / ปิดแอป) → เปิดขั้นคืนรถพร้อมข้อมูลเดิมให้เลย
+  useEffect(() => {
+    let alive = true
+    void hasDraft(bookingId, 'return').then((d) => alive && d && setReturning(true))
+    return () => {
+      alive = false
+    }
+  }, [bookingId])
   // นาฬิกาสำหรับสถานะการคืนรถในส่วนหัว (ใกล้ถึงกำหนด / เกินกำหนด)
   const now = useNow(30_000)
   const { data, loading, error } = useQuery(async () => {
@@ -49,7 +60,13 @@ export function TripPage({ bookingId }: { bookingId: string }) {
   if (loading) return <Loading />
   if (error && !data) return <LoadFailed message={error} />
   // หน้าผู้ใช้: เปิดดูได้เฉพาะรายการที่ตัวเองจอง
-  if (!data?.car || (data.booking.bookedById !== user.id && data.booking.driverId !== user.id)) return <Card className="p-8 text-center">ไม่พบรายการนี้</Card>
+  if (!data?.car || (data.booking.bookedById !== user.id && data.booking.driverId !== user.id)) return (
+      <Card className="p-8 text-center">
+        <p className="font-semibold">ไม่พบรายการนี้</p>
+        <p className="mt-1 text-sm text-muted">รายการอาจถูกยกเลิก หรือไม่ใช่รายการของคุณ</p>
+        <LinkButton to="/bookings" variant="secondary" className="mt-4">ไปที่การจองของฉัน</LinkButton>
+      </Card>
+    )
 
   const { booking, car, driver, users, settings } = data
   const step = booking.status === 'upcoming' ? 0 : isInUse(booking) ? (returning ? 2 : 1) : 3
@@ -63,7 +80,7 @@ export function TripPage({ bookingId }: { bookingId: string }) {
         <ArrowLeft className="size-4" /> การจองของฉัน
       </Link>
 
-      <TripHeader booking={booking} car={car} ret={ret} pickup={pickupState(booking, data.pickupCtx, data.settings.noShowMinutes)} />
+      <TripHeader booking={booking} car={car} ret={ret} pickup={pickupState(booking, data.pickupCtx, data.settings.noShowMinutes, undefined, closedCarIds([car]))} />
 
       {(booking.status === 'upcoming' || isInUse(booking)) && <Stepper step={step} />}
 
@@ -94,7 +111,7 @@ export function TripPage({ bookingId }: { bookingId: string }) {
         <aside className="min-w-0 space-y-5 lg:sticky lg:top-8 lg:col-span-5 xl:col-span-4">
           {/* ระหว่างขับบนมือถือ ข้อมูลรถอยู่ที่หัวหน้าและการ์ดการเดินทางแล้ว */}
           <div className={isInUse(booking) && !returning ? 'hidden lg:block' : undefined}>
-            <CarCard booking={booking} car={car} driverName={driver?.name ?? '-'} />
+            <CarCard booking={booking} car={car} driverName={driver?.name ?? '-'} bookerName={booking.bookedById === booking.driverId ? undefined : booking.bookedById === user.id ? 'คุณ' : (users.find((u) => u.id === booking.bookedById)?.name ?? '-')} />
           </div>
           {/* ระหว่างขับขี่บนมือถือ แสดงการ์ดประกันในขั้นตอนแล้ว — ซ่อนตัวนี้เพื่อไม่ให้ซ้ำ */}
           <div className={isInUse(booking) && !returning ? 'hidden lg:block' : undefined}>
@@ -150,7 +167,7 @@ function returnState(b: Booking, now: number, reminderMs: number): ReturnInfo {
   if (b.status === 'upcoming') return { kind: 'scheduled', label: 'ยังไม่ถึงเวลาคืน', tone: 'neutral', ms: end - now }
   if (isInUse(b)) {
     const remaining = end - now
-    if (remaining < 0) return { kind: 'overdue', label: `เกินกำหนดคืน ${fmtOverdue(-remaining)}`, tone: 'red', ms: -remaining }
+    if (remaining <= -MIN) return { kind: 'overdue', label: `เกินกำหนดคืน ${fmtOverdue(-remaining)}`, tone: 'red', ms: -remaining }
     if (remaining <= reminderMs) return { kind: 'due_soon', label: `ใกล้ถึงกำหนดคืน · อีก ${fmtOverdue(remaining + MIN - 1)}`, tone: 'amber', ms: remaining }
     return { kind: 'running', label: `คืนภายใน ${fmtBangkok(b.end, !sameBkkDay(b.end, now))} น.`, tone: 'brand', ms: remaining }
   }
@@ -172,7 +189,7 @@ function StatusChip({ tone, label, pulse }: { tone: Tone; label: string; pulse?:
 
 function TripHeader({ booking, car, ret, pickup }: { booking: Booking; car: Car; ret: ReturnInfo; pickup?: PickupState | null }) {
   // ถึงเวลารับรถแล้วแต่ยังไม่เริ่ม → "ถึงเวลารับรถ" / "รอรถคืน" (แสดงผลอย่างเดียว)
-  const [usage, usageTone]: [string, Tone] = pickup ? [PICKUP_LABEL[pickup.kind], 'amber'] : USAGE[booking.status]
+  const [usage, usageTone]: [string, Tone] = pickup ? [pickupLabel(pickup), 'amber'] : USAGE[booking.status]
   return (
     <header className="mb-5 md:mb-7 lg:flex lg:items-end lg:justify-between lg:gap-8">
       <div className="min-w-0">
@@ -228,6 +245,11 @@ function Stepper({ step }: { step: number }) {
   )
 }
 
+/** แจ้งว่ากู้ข้อมูลที่กรอกค้างไว้กลับมาให้แล้ว */
+function DraftNotice() {
+  return <p className="mx-5 mt-4 rounded-lg bg-brand-soft px-3 py-2 text-[13px] text-brand">กู้ข้อมูลที่กรอกค้างไว้กลับมาให้แล้ว ตรวจสอบแล้วกดบันทึกได้เลย</p>
+}
+
 // ---------------- ขั้นที่ 1: เริ่มใช้รถ ----------------
 function StartStep({ booking, car }: { booking: Booking; car: Car; driver?: User }) {
   const toast = useToast()
@@ -240,18 +262,41 @@ function StartStep({ booking, car }: { booking: Booking; car: Car; driver?: User
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // เก็บร่างลงเครื่อง — แอปรีโหลดตอนเปิดกล้อง / ปิดแอป ข้อมูลที่กรอกไม่หาย
+  const { restored } = useTripDraft(booking.id, 'start', { mileage, gps, photos, odometerPhoto, issue, note }, (d) => {
+    setMileage(d.mileage)
+    setGps(d.gps)
+    setPhotos(d.photos)
+    setOdometerPhoto(d.odometerPhoto)
+    setIssue(d.issue)
+    setNote(d.note)
+  })
 
-  const mileageOk = mileage !== '' && Number(mileage) >= car.mileage
+  // รถยังอยู่กับผู้ใช้คิวก่อนหน้า (ยังไม่กดคืนรถ) → กดเริ่มใช้รถไม่ได้จนกว่าจะคืน · ตรวจใหม่ทุก 30 วินาทีขณะเปิดหน้าจอ
+  const { data: carQueue, reload: recheckCar } = useQuery(() => bookingService.listActive(booking.carId), [booking.carId])
+  useEffect(() => {
+    const t = setInterval(() => document.visibilityState === 'visible' && recheckCar(), 30_000)
+    return () => clearInterval(t)
+  }, [recheckCar])
+  const carNotBack = !!carQueue?.some((x) => x.carId === booking.carId && x.id !== booking.id && isInUse(x))
+  // รถคืนแล้วแต่ยังมีคิวก่อนหน้าที่ยังไม่ได้รับรถ → รถต้องไปที่คิวนั้นก่อน
+  const ahead = carQueue ? queueAhead(booking, carQueue)[0] : undefined
+  const blockedMsg = carNotBack ? 'กดได้เมื่อผู้ใช้ก่อนหน้าคืนรถแล้ว' : ahead ? `กดได้เมื่อคิว ${fmtTime(ahead.start)}–${fmtTime(ahead.end)} น. รับรถแล้ว` : undefined
+
+  const jump = useMileageCheck(mileage, car.mileage, 'เลขไมล์')
+  const mileageOk = mileage !== '' && Number(mileage) >= car.mileage && jump.ok
   const missing = [!gps && 'ตำแหน่งจุดขึ้นรถ', !mileageOk && 'เลขไมล์', !odometerPhoto && 'รูปเลขไมล์', issueMissing(issue)].filter(Boolean) as string[]
 
   const start = async () => {
     setBusy(true)
     setError(null)
     try {
-      await bookingService.startTrip(booking.id, { mileage: Number(mileage), gps, photos, odometerPhoto, issue, note })
+      await bookingService.startTrip(booking.id, { mileage: Number(mileage), mileageConfirmed: jump.confirmed, gps, photos, odometerPhoto, issue, note })
+      void clearDraft(booking.id, 'start')
       toast('เริ่มใช้รถแล้ว ขับขี่ปลอดภัย')
     } catch (err) {
       setError(errorMessage(err))
+      recheckCar()
     } finally {
       setBusy(false)
     }
@@ -264,6 +309,7 @@ function StartStep({ booking, car }: { booking: Booking; car: Car; driver?: User
         title="เริ่มใช้รถ"
         subtitle="ทำให้ครบก่อนออกรถ"
       />
+      {restored && <DraftNotice />}
       <CarWaitNotice booking={booking} className="mx-5 my-4" />
       {/* จุดจอด + จุดรับกุญแจ เขียนต่อกันบรรทัดเดียว (เหมือนหน้าจองรถ) */}
       <div className="border-b border-line bg-paper/60 px-5 py-4">
@@ -276,8 +322,9 @@ function StartStep({ booking, car }: { booking: Booking; car: Car; driver?: User
         <Task n={2} title="เลขไมล์เริ่มต้น" done={mileageOk && !!odometerPhoto}>
           <div className="space-y-3">
             <Field label={<>เลขไมล์บนหน้าปัด (กม.) <span className="font-normal text-red-600">*</span></>} hint={`ล่าสุดในระบบ ${fmtKm(car.mileage)}`}>
-              <Input type="number" inputMode="numeric" value={mileage} onChange={(e) => setMileage(e.target.value)} />
+              <Input type="number" inputMode="numeric" value={mileage} onChange={(e) => setMileage(e.target.value)} aria-invalid={!jump.ok} />
             </Field>
+            <MileageWarning check={jump.check} confirmed={jump.confirmed} onConfirm={jump.setConfirmed} />
             <PhotoInput value={odometerPhoto} onChange={setOdometerPhoto} label="รูปหน้าปัดเลขไมล์" placeholder="แตะเพื่อถ่ายรูปเลขไมล์" />
           </div>
         </Task>
@@ -291,9 +338,9 @@ function StartStep({ booking, car }: { booking: Booking; car: Car; driver?: User
           <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} placeholder="เช่น น้ำมันเหลือน้อย, รับรถช้าเพราะรอกุญแจ" />
         </Task>
       </div>
-      <TaskFooter missing={missing} error={error} note={`เวลาเริ่มจะบันทึกอัตโนมัติ (ตอนนี้ ${fmtTime(new Date())} น.)`}>
-        <Button block size="lg" icon={Play} onClick={() => void start()} loading={busy} disabled={missing.length > 0}>
-          เริ่มใช้รถ
+      <TaskFooter missing={missing} error={error} blocked={blockedMsg} note={`เวลาเริ่มจะบันทึกอัตโนมัติ (ตอนนี้ ${fmtTime(new Date())} น.)`}>
+        <Button block size="lg" icon={blockedMsg ? Hourglass : Play} onClick={() => void start()} loading={busy} disabled={missing.length > 0 || !!blockedMsg}>
+          {carNotBack ? 'รอรถคืน' : ahead ? 'รอคิวก่อนหน้า' : 'เริ่มใช้รถ'}
         </Button>
       </TaskFooter>
     </Card>
@@ -320,13 +367,18 @@ function Task({ n, title, done, optional, children }: { n: number; title: string
 }
 
 /** ท้ายฟอร์ม: บอกสิ่งที่ยังขาด + ปุ่มหลัก */
-function TaskFooter({ missing, error, note, children }: { missing: string[]; error: string | null; note?: string; children: ReactNode }) {
+function TaskFooter({ missing, error, note, blocked, children }: { missing: string[]; error: string | null; note?: string; blocked?: string; children: ReactNode }) {
   return (
     // มือถือ/iPad: ปุ่มยืนยันค้างเหนือเมนูล่าง กดได้ทันทีไม่ต้องเลื่อนหา
     <div className="space-y-2.5 border-t border-line bg-paper/50 px-5 py-4 max-lg:sticky web:bottom-0 app:bottom-[calc(4rem+env(safe-area-inset-bottom))] max-lg:z-20 max-lg:bg-white/95 max-lg:py-3 max-lg:backdrop-blur">
       <ErrorText>{error}</ErrorText>
       {children}
-      <p className="text-center text-[12px] text-muted">{missing.length ? <>ยังขาด: <span className="font-medium text-ink/80">{missing.join(' · ')}</span></> : note}</p>
+      {/* รอรถคืน: บรรทัดเดียวแทน "ยังขาด" (กดไม่ได้อยู่แล้ว) — ปุ่มค้างล่างจอไม่สูงเกินไป */}
+      {blocked ? (
+        <p role="status" className="text-center text-[12px] font-medium text-amber-800">{blocked}</p>
+      ) : (
+        <p className="text-center text-[12px] text-muted">{missing.length ? <>ยังขาด: <span className="font-medium text-ink/80">{missing.join(' · ')}</span></> : note}</p>
+      )}
     </div>
   )
 }
@@ -421,6 +473,15 @@ function DrivingStep({ booking, car, adminPhone, reminderMs, onReturn }: { booki
           <div className="min-w-0 text-sm">
             <p className="font-semibold text-amber-900">ใกล้ถึงเวลาคืนรถ · อีก {fmtOverdue(ret.ms + MIN - 1)}</p>
             <p className="mt-0.5 leading-snug text-amber-900/80">กำหนดคืน {fmtBkk(booking.end)} เตรียมคืนรถ หรือขอขยายเวลาด้านล่าง</p>
+          </div>
+        </div>
+      )}
+      {booking.waitShift && !late && (
+        <div className="flex items-start gap-3 rounded-2xl border border-brand/15 bg-brand/[0.04] px-4 py-3.5" role="status">
+          <Clock className="mt-0.5 size-5 shrink-0 text-brand" strokeWidth={1.9} />
+          <div className="min-w-0 text-sm">
+            <p className="font-semibold text-ink">เลื่อนเวลาคืนเป็น {fmtBkk(booking.end)}</p>
+            <p className="mt-0.5 leading-snug text-muted">ชดเชยเวลาที่รอรถคืนจากคิวก่อนหน้า {fmtOverdue(booking.waitShift.minutes * MIN)} (เดิม {fmtBkk(booking.waitShift.fromEnd)})</p>
           </div>
         </div>
       )}
@@ -617,11 +678,25 @@ function ReturnStep({ booking, car, onBack }: { booking: Booking; car: Car; onBa
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const { restored } = useTripDraft(booking.id, 'return', { parkingSpot, keyLocation, mileage, gps, photos, odometerPhoto, issue, note }, (d) => {
+    setParkingSpot(d.parkingSpot)
+    setKeyLocation(d.keyLocation)
+    setMileage(d.mileage)
+    setGps(d.gps)
+    setPhotos(d.photos)
+    setOdometerPhoto(d.odometerPhoto)
+    setIssue(d.issue)
+    setNote(d.note)
+  })
+  // ปุ่มย้อนกลับของ Android: กลับไปหน้าระหว่างขับขี่ (ร่างที่กรอกเก็บไว้แล้ว)
+  useEffect(() => onBackButton(onBack), [onBack])
   // คืนเกินกำหนด → หมายเหตุ (เหตุผล) กลายเป็นข้อบังคับ
-  const lateReturn = booking.status === 'overdue' || Date.now() > new Date(booking.end).getTime()
+  const lateReturn = booking.status === 'overdue' || isPastDue(booking.end)
 
   const end = Number(mileage)
-  const distance = mileage && end >= startMileage ? end - startMileage : null
+  const fuelMax = Math.max(0, ...(booking.fuelLogs ?? []).map((f) => f.mileage ?? 0))
+  const jump = useMileageCheck(mileage, Math.max(startMileage, fuelMax), 'เลขไมล์')
+  const distance = mileage && end >= startMileage && jump.ok ? end - startMileage : null
   const parkingOk = !!parkingSpot.trim() && !!keyLocation.trim()
   const missing = [
     !gps && 'ตำแหน่งจุดคืนรถ',
@@ -638,6 +713,7 @@ function ReturnStep({ booking, car, onBack }: { booking: Booking; car: Car; onBa
     try {
       await bookingService.returnCar(booking.id, {
         mileage: end,
+        mileageConfirmed: jump.confirmed,
         parkingSpot,
         keyLocation,
         gps,
@@ -646,6 +722,7 @@ function ReturnStep({ booking, car, onBack }: { booking: Booking; car: Car; onBa
         issue,
         note,
       })
+      void clearDraft(booking.id, 'return')
       toast('คืนรถเรียบร้อย ขอบคุณที่ใช้บริการ')
     } catch (err) {
       setError(errorMessage(err))
@@ -657,6 +734,7 @@ function ReturnStep({ booking, car, onBack }: { booking: Booking; car: Car; onBa
   return (
     <Card className="overflow-clip">
       <CardHeader icon={Flag} title="คืนรถ" subtitle="จุดจอดและกุญแจจะส่งต่อให้คนถัดไป" action={<Button size="sm" variant="ghost" onClick={onBack}>ย้อนกลับ</Button>} />
+      {restored && <DraftNotice />}
       <div className="divide-y divide-line">
         <Task n={1} title="ตำแหน่งจุดคืนรถ" done={!!gps}>
           <LocationCapture value={gps} onChange={setGps} pinColor="#003D7C" />
@@ -675,13 +753,14 @@ function ReturnStep({ booking, car, onBack }: { booking: Booking; car: Car; onBa
           <div className="space-y-3">
             <div className="grid grid-cols-[1fr_auto] items-start gap-4">
               <Field label={<>เลขไมล์บนหน้าปัด (กม.) <span className="font-normal text-red-600">*</span></>} hint={`ตอนเริ่ม ${fmtKm(startMileage)}`}>
-                <Input type="number" inputMode="numeric" value={mileage} onChange={(e) => setMileage(e.target.value)} placeholder={String(startMileage)} />
+                <Input type="number" inputMode="numeric" value={mileage} onChange={(e) => setMileage(e.target.value)} placeholder={String(startMileage)} aria-invalid={!jump.ok} />
               </Field>
               <div className="min-w-20 pt-[26px] text-right">
                 <p className="text-[12px] text-muted">ระยะทาง</p>
                 <p className="num text-lg leading-tight font-semibold">{distance != null ? fmtKm(distance) : '—'}</p>
               </div>
             </div>
+            <MileageWarning check={jump.check} confirmed={jump.confirmed} onConfirm={jump.setConfirmed} />
             <PhotoInput value={odometerPhoto} onChange={setOdometerPhoto} label="รูปหน้าปัดเลขไมล์" placeholder="แตะเพื่อถ่ายรูปเลขไมล์" />
           </div>
         </Task>
@@ -941,6 +1020,12 @@ function Metric({ label, value, text, className }: { label: string; value: React
   )
 }
 
+/** หมายเหตุใต้เวลาคืนตามกำหนด: ขยายเวลา / ชดเชยรอรถ */
+function endNoteOf(b: Booking, extended?: boolean): string | undefined {
+  const notes = [b.waitShift ? `ชดเชยรอรถ ${fmtOverdue(b.waitShift.minutes * MIN)}` : '', extended ? 'รวมเวลาที่ขยายแล้ว' : ''].filter(Boolean)
+  return notes.length ? notes.join(' · ') : undefined
+}
+
 function TripSummary({ booking: b, ret }: { booking: Booking; ret: ReturnInfo }) {
   const distance = distanceOf(b)
   const duration = b.actualStart && b.actualEnd ? fmtDuration(new Date(b.actualEnd).getTime() - new Date(b.actualStart).getTime()) : '—'
@@ -987,7 +1072,7 @@ function TripSummary({ booking: b, ret }: { booking: Booking; ret: ReturnInfo })
 
       <dl className="grid gap-px bg-line sm:grid-cols-3">
         <TimeCell label="เริ่มใช้จริง" value={b.actualStart ? fmtBkk(b.actualStart) : '—'} />
-        <TimeCell label="คืนตามกำหนด" value={fmtBkk(b.end)} note={extended ? 'รวมเวลาที่ขยายแล้ว' : undefined} />
+        <TimeCell label="คืนตามกำหนด" value={fmtBkk(b.end)} note={endNoteOf(b, extended)} />
         <TimeCell label="คืนจริง" value={b.actualEnd ? fmtBkk(b.actualEnd) : '—'} tone={late ? 'text-red-700' : 'text-emerald-700'} />
       </dl>
       {(b.startNote || b.endNote) && (
@@ -1142,7 +1227,8 @@ function PhotoGroup({ title, time, photos }: { title: string; time?: string; pho
 }
 
 /** รายละเอียดรถ */
-function CarCard({ booking, car, driverName }: { booking: Booking; car: Car; driverName: string }) {
+/** bookerName = จองแทน (ผู้จองไม่ใช่ผู้ขับ) → แสดงแถว "ผู้จอง" ให้ผู้ขับรู้ว่าใครจองให้ */
+function CarCard({ booking, car, driverName, bookerName }: { booking: Booking; car: Car; driverName: string; bookerName?: string }) {
   return (
     <Card>
       <CardHeader title="รายละเอียดรถ" subtitle={`${car.color} · ${car.seats} ที่นั่ง`} />
@@ -1150,6 +1236,7 @@ function CarCard({ booking, car, driverName }: { booking: Booking; car: Car; dri
         <InfoRow label="ยี่ห้อ / รุ่น" value={carName(car)} />
         <InfoRow label="ทะเบียนรถ" value={<Plate plate={car.plate} size="sm" />} />
         <InfoRow label="ผู้ขับขี่" value={driverName} />
+        {bookerName && <InfoRow label="ผู้จอง" value={bookerName} />}
         <InfoRow label="เลขไมล์ล่าสุด" value={fmtKm(car.mileage)} />
         <InfoRow label="เชื้อเพลิง" value={car.fuel} />
         {gearLabel(car) && <InfoRow label="เกียร์" value={gearLabel(car)} />}

@@ -178,9 +178,9 @@ npm run ios:open       # build เว็บ + คัดลอกเข้าแ�
 
 | เหตุการณ์ | ระบบทำอะไร | ผู้รับแจ้ง |
 |---|---|---|
-| ก่อนถึงเวลาคืน X นาที (ตั้งค่าได้ ค่าเริ่มต้น 30) | แจ้งเตือน 1 ครั้งต่อเวลาคืน (ขยายเวลาแล้วเตือนใหม่) | ผู้จอง + ผู้ขับ |
-| เลยเวลาคืนและยังไม่คืนรถ | เปลี่ยนสถานะเป็น `overdue` + บันทึก `overdueSince` | ผู้จอง + ผู้ขับ + แอดมิน |
-| ยังไม่คืน | เตือนซ้ำทุก Y นาที (ค่าเริ่มต้น 30) สูงสุด 8 ครั้ง | ผู้จอง + ผู้ขับ + แอดมิน |
+| ก่อนถึงเวลาคืน X นาที (ตั้งค่าได้ ค่าเริ่มต้น 30) | แจ้งเตือน 1 ครั้งต่อเวลาคืน (ขยายเวลาแล้วเตือนใหม่) | ผู้ขับ (ไม่มีผู้ขับ = ผู้จอง) |
+| เลยเวลาคืน | เปลี่ยนสถานะเป็น `overdue` + บันทึก `overdueSince` ทันที (ยังไม่แจ้ง) | — |
+| เกินกำหนดครบ Z นาที (ตั้งค่าได้ ค่าเริ่มต้น 15) | แจ้ง **1 ครั้ง** ไม่เตือนซ้ำ (ติดตามต่อที่หน้าแอดมิน) | ผู้ขับ (ไม่มีผู้ขับ = ผู้จอง) + แอดมิน |
 | มีคิวถัดไปของรถคันเดียวกันภายใน 2 ชม. | แจ้ง 1 ครั้ง | ผู้จองคิวถัดไป + แอดมิน |
 | คืนรถ | `completed` + `actualEnd` + `overdueMinutes` | — |
 | ขยายเวลาสำเร็จระหว่างเกินกำหนด | กลับเป็น `in_progress` (ขยายไม่ได้ถ้าชนคิวที่ยืนยันแล้ว) | อีเมลอนุมัติเดิม |
@@ -198,7 +198,7 @@ API_BASE_URL=https://<api>/api API_TOKEN=<token> WEB_URL=https://<web> npm run j
 ตั้งให้รันทุก 5 นาที เช่น Azure Functions (Timer trigger `0 */5 * * * *`, แพ็กเกจ Consumption — ฟรี 1 ล้านครั้ง/เดือน) เรียก `runOnce()` จาก `jobs/dist/jobs/overdue-sweep.js`
 
 API ต้องรองรับ: `GET /bookings`, `GET /bookings/{id}`, `PATCH /bookings/{id}` (แนะนำให้ตรวจ `?expectStatus=` ในธุรกรรมเดียว), `GET /users`, `GET /cars`, `GET /settings/global`, `POST /notifications/email`
-และฟิลด์ใหม่ในตาราง bookings: `status` ค่า `overdue`, `overdueSince`, `overdueMinutes`, `alerts` (JSON) · ตาราง settings: `returnReminderMinutes`, `overdueRepeatMinutes`
+และฟิลด์ใหม่ในตาราง bookings: `status` ค่า `overdue`, `overdueSince`, `overdueMinutes`, `alerts` (JSON) · ตาราง settings: `returnReminderMinutes`, `overdueNotifyMinutes`
 
 ## ส่งอีเมลจริง (Microsoft 365)
 

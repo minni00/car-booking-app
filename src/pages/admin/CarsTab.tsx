@@ -17,6 +17,7 @@ import type { Branch, Car, FuelType, Transmission } from '../../types'
 import { useBranchScope } from './branchScope'
 import { CloseForMaintenanceModal, draftReason, emptyMaintenanceDraft, MaintenanceReasonFields } from './CloseForMaintenanceModal'
 import { DeleteButton, ExportButton, ExportPreviewModal, MobileActions, MobileCard, ServiceDueBox, Table, Td } from './shared'
+import { LoadFailed } from '../../components/LoadErrorBar'
 
 const FUELS: FuelType[] = ['เบนซิน', 'ดีเซล', 'ไฮบริด', 'ไฟฟ้า']
 
@@ -54,7 +55,7 @@ export function CarsTab() {
   const [closing, setClosing] = useState<Car | null>(null)
   const { branches, branchId, all, scopeCars, scopeByCar, branchName } = useBranchScope()
 
-  const { data, loading } = useQuery(async () => {
+  const { data, loading, error: loadError } = useQuery(async () => {
     // รายการ active (กำลังใช้/เกินกำหนด) + รายการที่จบวันนี้ขึ้นไป (นับจำนวนวันนี้) — ไม่ดึงประวัติทั้งหมด
     const todayStart = new Date(new Date().setHours(0, 0, 0, 0)).toISOString()
     const [cars, active, recent] = await Promise.all([carService.list(), bookingService.listActive(), bookingService.list({ endAfter: todayStart })])
@@ -62,7 +63,7 @@ export function CarsTab() {
     return { cars, bookings }
   })
 
-  if (loading || !data) return <Loading />
+  if (!data) return loadError && !loading ? <LoadFailed message={loadError} /> : <Loading />
 
   const cars = scopeCars(data.cars)
   const bookings = scopeByCar(data.bookings, cars)
@@ -262,7 +263,7 @@ function CarFormModal({ id, initial, branches, onClose }: { id: string | null; i
         const { status, maintenanceReason, maintenanceUntil, ...rest } = form
         void maintenanceReason
         void maintenanceUntil
-        await carService.update(id, status === initial.status ? form : rest)
+        await carService.update(id, status === initial.status ? form : rest, initial)
         if (status !== initial.status) await carService.setStatus(id, status, closingNow ? { reason, until: draft.until || null } : undefined)
       } else await carService.create(closingNow ? { ...form, maintenanceReason: reason, maintenanceUntil: draft.until || null } : form)
       toast(id ? 'บันทึกข้อมูลรถแล้ว' : 'เพิ่มรถใหม่แล้ว')

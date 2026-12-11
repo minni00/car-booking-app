@@ -1,5 +1,5 @@
 import { Capacitor } from '@capacitor/core'
-import { AlarmClock, Bell, BellOff, BellRing, CalendarCheck, CalendarClock, CalendarX, CarFront, CircleCheck, Clock3, PencilLine, Receipt, ShieldAlert, TriangleAlert, UserX, Wrench, type LucideIcon } from 'lucide-react'
+import { AlarmClock, Bell, BellOff, BellRing, CalendarCheck, CalendarClock, CalendarX, CarFront, CircleCheck, Clock3, Gauge, PencilLine, Receipt, ShieldAlert, TriangleAlert, UserX, Wrench, type LucideIcon } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useAuth } from '../context/AuthContext'
 import { fmtDateTime } from '../lib/date'
@@ -35,6 +35,7 @@ const ICON: Record<EmailKind, LucideIcon> = {
   no_show: UserX,
   car_problem: TriangleAlert,
   issue_reported: TriangleAlert,
+  mileage_confirmed: Gauge,
   maintenance_due: ShieldAlert,
   maintenance_overdue: ShieldAlert,
 }
@@ -45,6 +46,8 @@ const LIMIT = 20
 const seenKey = (userId: string) => `fleetgo.notif.seen.${userId}`
 /** รายการที่กดดูแล้ว (อ่านทีละรายการ) */
 const readKey = (userId: string) => `fleetgo.notif.read.${userId}`
+/** หัวเรื่องแจ้งเตือน "คุณไม่ได้เป็นผู้ขับแล้ว" (notificationService.bookingUpdated) */
+const DRIVER_REMOVED = /คุณไม่ได้เป็นผู้ขับแล้ว/
 const title = (m: EmailMessage) => m.subject.replace(/^\[FleetGo MCS\]\s*/, '')
 
 /** รายละเอียดสั้น ๆ จากเนื้อหาแจ้งเตือน: ข้อความหลัก + รายการสำคัญ (ไม่รวมเลขที่จอง/ลิงก์) */
@@ -67,7 +70,8 @@ function shortLine(m: EmailMessage): string {
   const get = (...keys: string[]) => d.rows.find(([k]) => keys.includes(k))?.[1]
   const car = get('รถคันใหม่', 'รถ')?.split(' · ').pop()
   const when = get('วันเวลา', 'เวลาจอง', 'เวลาจองของคุณ', 'เวลาคืนตามกำหนด')?.replace(/ น\.$/, '')
-  const by = m.subject.match(/ โดย (.+)$/)?.[1]
+  // "… โดย X" (แก้ไข/ยกเลิก) หรือ "X จองรถให้คุณ" (จองแทน)
+  const by = m.subject.match(/ โดย (.+)$/)?.[1] ?? m.subject.match(/^(?:\[FleetGo MCS\]\s*)?(.+?) จองรถให้คุณ/)?.[1]
   const parts = [car, when, by && `โดย ${by}`].filter(Boolean)
   return parts.length >= 2 ? parts.join(' · ') : d.intro
 }
@@ -120,7 +124,9 @@ async function ownersOf(list: EmailMessage[]): Promise<Map<string, string>> {
     const [bookings, users] = await Promise.all([bookingService.list({ id: ids }), userService.list()]) // คำขอเดียวแทนทีละรายการ
     const nameOf = new Map(users.map((u) => [u.id, u.name]))
     for (const b of bookings) {
-      const name = b && (nameOf.get(b.driverId) ?? nameOf.get(b.bookedById))
+      // จองแทน: ผู้ขับ + ผู้จอง
+      const driver = b && (nameOf.get(b.driverId) ?? nameOf.get(b.bookedById))
+      const name = driver && b.bookedById !== b.driverId && nameOf.get(b.bookedById) ? `${driver} (จองโดย ${nameOf.get(b.bookedById)})` : driver
       if (b && name) ownerCache.set(b.id, name)
     }
   }
@@ -221,11 +227,12 @@ export function NotificationBell() {
   const me = user.email.toLowerCase()
   /** แอดมินได้รับในฐานะผู้ดูแล (ไม่ใช่รายการของตัวเอง) */
   const asAdmin = (m: EmailMessage) => isAdmin && (ADMIN_KINDS.has(m.kind) || !m.to.some((e) => e.toLowerCase() === me))
-  const hrefOf = (m: EmailMessage) => (MAINTENANCE_KINDS.has(m.kind) ? '/admin?tab=maintenance' : m.kind === 'ticket_reported' || m.kind === 'ticket_disputed' ? '/admin?tab=tickets' : m.kind === 'ticket_issued' ? '/bookings?tab=tickets' : asAdmin(m) ? '/admin?tab=usage' : `/trip/${m.bookingId}`)
+  // ถูกเปลี่ยนออกจากการเป็นผู้ขับ → เปิดหน้าการจองนี้ไม่ได้แล้ว ไปหน้าการจองของฉันแทน
+  const hrefOf = (m: EmailMessage) => (DRIVER_REMOVED.test(m.subject) ? '/bookings' : MAINTENANCE_KINDS.has(m.kind) ? '/admin?tab=maintenance' : m.kind === 'ticket_reported' || m.kind === 'ticket_disputed' ? '/admin?tab=tickets' : m.kind === 'ticket_issued' ? '/bookings?tab=tickets' : asAdmin(m) ? `/admin?tab=usage&booking=${encodeURIComponent(m.bookingId)}` : `/trip/${m.bookingId}`)
   const ownerOf = (m: EmailMessage) => {
     const name = asAdmin(m) ? data?.owners.get(m.bookingId) : undefined
     // รายละเอียดที่มีชื่ออยู่แล้ว ("โดย ...") ไม่ต้องใส่ซ้ำ
-    return name && !shortLine(m).includes(name) ? name : undefined
+    return name && !shortLine(m).includes(name.split(' (')[0]) ? name : undefined
   }
 
   const toggle = () => setOpen(!open)

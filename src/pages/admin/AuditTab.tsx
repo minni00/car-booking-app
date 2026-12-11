@@ -11,6 +11,7 @@ import { ROLE_LABEL } from '../../services/roles'
 import { userService } from '../../services/userService'
 import type { AuditAction, AuditEntity, AuditLog } from '../../types'
 import { ExportPreviewModal } from './shared'
+import { LoadFailed } from '../../components/LoadErrorBar'
 
 type Range = '7' | '30' | '90' | 'all'
 const PAGE = 30
@@ -36,7 +37,7 @@ export function AuditTab() {
   const [limit, setLimit] = useState(PAGE)
   const [exportOpen, setExportOpen] = useState(false)
 
-  const { data, loading } = useQuery(async () => {
+  const { data, loading, error: loadError } = useQuery(async () => {
     const [all, users] = await Promise.all([auditService.list(range === 'all' ? undefined : { createdAfter: addDays(new Date(), -Number(range)).toISOString() }), isSystemAdmin ? Promise.resolve([]) : userService.list()])
     // ไม่แสดงการออกจากระบบ (รวมรายการเก่าที่บันทึกไว้แล้ว)
     const logs = all.filter((r) => r.entity !== 'device' && r.action !== 'revoke')
@@ -53,7 +54,7 @@ export function AuditTab() {
   }, [data, q])
   const rows = entity === 'all' ? searched : searched.filter((r) => r.entity === entity)
 
-  if (loading || !data) return <Loading />
+  if (!data) return loadError && !loading ? <LoadFailed message={loadError} /> : <Loading />
 
   // ชิปเฉพาะประเภทที่มีรายการ (พร้อมจำนวน) — ไม่ต้องไล่ดูประเภทที่ว่าง
   const counts = new Map<AuditEntity, number>()

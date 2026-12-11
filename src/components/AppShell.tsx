@@ -110,7 +110,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <div className="ml-auto flex items-center gap-1.5 min-[360px]:gap-2 web:ml-0">
             {user && <NotificationBell key={user.id} />}
             {isAdmin && (
-              <Link to="/admin" className={cn('flex h-8 items-center rounded-full px-3 text-[13px] font-semibold web:hidden', adminActive ? 'bg-brand text-white' : 'bg-sun text-ink')}>
+              <Link to="/admin" className={cn("relative flex h-8 items-center rounded-full px-3 text-[13px] font-semibold after:absolute after:-inset-y-1.5 after:inset-x-0 after:content-[''] web:hidden", adminActive ? 'bg-brand text-white' : 'bg-sun text-ink')}>
                 Admin
               </Link>
             )}

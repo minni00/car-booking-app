@@ -1,4 +1,5 @@
 import { checkServiceInterval } from './settingsService'
+import { rebaseEdit } from './concurrency'
 import { fmtDateShort, parseDateKey } from '../lib/date'
 import type { Car, CarStatus, Transmission } from '../types'
 import { auditService } from './auditService'
@@ -50,8 +51,10 @@ export const carService = {
     return car
   },
 
-  async update(id: string, patch: Partial<CarInput>): Promise<Car> {
+  /** base = ข้อมูลตอนเปิดฟอร์ม → ไม่เขียนทับช่องที่คนอื่นเพิ่งแก้ (concurrency.ts) */
+  async update(id: string, patch: Partial<CarInput>, base?: object): Promise<Car> {
     await requireStaff()
+    patch = rebaseEdit(patch, base, await db.get('cars', id), 'ข้อมูลรถคัน')
     checkServiceInterval(patch.serviceIntervalKm)
     if (patch.plate !== undefined) {
       const cars = await db.list('cars')

@@ -17,7 +17,7 @@
  *  เวลาในข้อความเป็น Asia/Bangkok เสมอ (fmtBangkok) แม้เซิร์ฟเวอร์รันเป็น UTC
  */
 import { randomUUID } from 'node:crypto'
-import { ACTIVE_STATUSES, fmtBangkok, noShowSince, noticeContent, planNoShows, runOverdueSweep, type OverdueAdapter } from '../src/services/overdueRules.js'
+import { ACTIVE_STATUSES, CLOSED_CAR_CANCEL_REASON, closedCarIds, fmtBangkok, nextInLine, nextQueueOf, noShowSince, noticeContent, planClosedCarLapses, planNoShows, runOverdueSweep, type OverdueAdapter } from '../src/services/overdueRules.js'
 import type { Booking, Car, EmailKind, EmailMessage, Settings, User } from '../src/types.js'
 
 const API = (process.env.API_BASE_URL ?? '').replace(/\/$/, '')
@@ -64,6 +64,8 @@ export async function runOnce(now = Date.now()) {
   const noShowMinutes = settings.noShowMinutes ?? 30
   const since = noShowSince(activeAll, noShowMinutes, now)
   const returned = since ? await api<Booking[]>(`/bookings?status=completed&endAfter=${encodeURIComponent(since)}`) : []
+  // คิวที่หมดสิทธิ์/ยกเลิกไปไม่นาน — หาเวลาที่คิวก่อนหน้าปล่อยรถให้คิวถัดไป (overdueRules.pickupFrom)
+  const released = since ? await api<Booking[]>(`/bookings?status=no_show,cancelled&startAfter=${encodeURIComponent(new Date(new Date(since).getTime() - 24 * 3_600_000).toISOString())}`) : []
   // ผู้ใช้/รถ โหลดเฉพาะเมื่อมีแจ้งเตือนต้องส่ง (รอบส่วนใหญ่ไม่มี → ไม่ต้องโหลด)
   let ref: Promise<{ users: User[]; cars: Car[] }> | null = null
   const lookup = async () => {
@@ -78,8 +80,18 @@ export async function runOnce(now = Date.now()) {
   const carLabel = (car?: Car) => (car ? `${car.brand} ${car.model} · ${car.plate}` : '-')
 
   const cut = new Set<string>()
-  for (const id of planNoShows([...activeAll, ...returned], noShowMinutes, now)) {
-    await api(`/bookings/${encodeURIComponent(id)}?expectStatus=upcoming`, { method: 'PATCH', body: JSON.stringify({ status: 'no_show' }) })
+  // รถที่ปิดซ่อม: คิวไม่ถูกตัดสิทธิ์ No-Show · เลยเวลาคืนแล้วยังไม่เปลี่ยนรถ/ยกเลิก → ยกเลิกให้ (ไม่นับ No-Show)
+  let closed = new Set<string>()
+  if (since) {
+    await lookup()
+    closed = closedCarIds((await ref!).cars)
+  }
+  for (const id of planClosedCarLapses(activeAll, closed, now)) {
+    await api(`/bookings/${encodeURIComponent(id)}?expectStatus=upcoming`, { method: 'PATCH', body: JSON.stringify({ status: 'cancelled', cancelReason: CLOSED_CAR_CANCEL_REASON, cancelledById: null, cancelledAt: new Date(now).toISOString() }) })
+    cut.add(id)
+  }
+  for (const id of planNoShows([...activeAll, ...returned, ...released], noShowMinutes, now, closed)) {
+    await api(`/bookings/${encodeURIComponent(id)}?expectStatus=upcoming`, { method: 'PATCH', body: JSON.stringify({ status: 'no_show', cancelledAt: new Date(now).toISOString() }) })
     cut.add(id)
     // แจ้งแอดมินในแอป (ข้อความเดียวกับ notificationService.noShow)
     const b = activeAll.find((x) => x.id === id)
@@ -94,16 +106,51 @@ export async function runOnce(now = Date.now()) {
         bookingId: b.id,
         to: admins,
         cc: [],
-        subject: `[FleetGo MCS] ผู้จองไม่มารับรถ · ${driver?.name ?? booker?.name ?? '-'} · ${car?.plate ?? ''}`,
-        heading: 'ผู้จองไม่มารับรถ (No-Show)',
-        intro: 'ไม่มีการเริ่มใช้รถภายในเวลาที่กำหนด ระบบตัดสิทธิ์และปล่อยคิวแล้ว',
-        rows: [['รถ', carLabel(car)], ['เวลาจอง', `${fmtBangkok(b.start, true)}–${fmtBangkok(b.end)} น.`], ['ผู้จอง', booker?.name ?? '-'], ['ผู้ขับขี่', driver?.name ?? '-']],
+        subject: `[FleetGo MCS] ไม่มารับรถ · ${driver?.name ?? booker?.name ?? '-'} · ${car?.plate ?? ''}${booker && driver && booker.id !== driver.id ? ` · จองโดย ${booker.name}` : ''}`,
+        heading: 'ไม่มารับรถ (No-Show)',
+        intro: `${driver?.name ?? booker?.name ?? '-'} ไม่เริ่มใช้รถภายในเวลาที่กำหนด ระบบตัดสิทธิ์และปล่อยคิวแล้ว`,
+        rows: [['รถ', carLabel(car)], ['เวลาจอง', `${fmtBangkok(b.start, true)}–${fmtBangkok(b.end)} น.`], ['ผู้ขับขี่', driver?.name ?? '-'], ...(booker && driver && booker.id !== driver.id ? [['จองโดย', booker.name] as [string, string]] : [])],
       })
     } catch (err) {
       console.warn('[overdue-sweep] แจ้งเตือน No-Show ไม่สำเร็จ', err instanceof Error ? err.message : err)
     }
   }
-  const active = activeAll.filter((b) => !cut.has(b.id))
+  // คิวก่อนหน้าถูกตัดสิทธิ์ → คิวที่ได้รถต่อ (ถึงเวลารับรถแล้ว) ได้แจ้ง "ถึงคิวของคุณแล้ว" (ข้อความเดียวกับ notificationService.carReturned)
+  const remaining = activeAll.filter((b) => !cut.has(b.id))
+  for (const carId of new Set(activeAll.filter((b) => cut.has(b.id) && b.status === 'upcoming').map((b) => b.carId))) {
+    const next = nextInLine(carId, remaining, now)
+    const prev = activeAll.filter((b) => cut.has(b.id) && b.carId === carId).sort((x, y) => x.start.localeCompare(y.start))[0]
+    if (!next || !prev) continue
+    try {
+      const { userOf, carOf } = await lookup()
+      const car = carOf(carId)
+      // ถึงผู้ขับคนเดียว (ไม่มีอีเมลค่อยส่งผู้จอง) — เหมือน notificationService.carReturned
+      const people = [userOf(next.driverId)?.email || userOf(next.bookedById)?.email].filter((e): e is string => !!e)
+      if (!people.length) continue
+      await notifyInApp({
+        kind: 'trip_reminder',
+        bookingId: next.id,
+        to: people.slice(0, 1),
+        cc: people.slice(1),
+        subject: `[FleetGo MCS] ถึงคิวของคุณแล้ว · ${car?.plate ?? ''}`,
+        heading: 'ถึงคิวของคุณแล้ว',
+        intro: `คิวก่อนหน้า (${userOf(prev.driverId)?.name ?? '-'}) ไม่มารับรถ ระบบปล่อยคิวแล้ว เริ่มใช้รถได้เลย ภายใน ${noShowMinutes} นาที (ระบบเลื่อนเวลาคืนชดเชยเวลาที่รอให้อัตโนมัติ)`,
+        rows: [['รถ', carLabel(car)], ['เวลาจอง', `${fmtBangkok(next.start, true)}–${fmtBangkok(next.end)} น.`], ['จุดจอด', car?.parkingSpot || '-'], ['รับกุญแจที่', car?.keyLocation || '-']],
+      })
+    } catch (err) {
+      console.warn('[overdue-sweep] แจ้งคิวถัดไปไม่สำเร็จ', err instanceof Error ? err.message : err)
+    }
+  }
+  const active = remaining
+
+  // เกินเวลา: คิวถัดไปที่รอรถคันนี้ (เหมือน notificationService.tripAlert)
+  const nextQueueInfo = async (n: { kind: string }, b: Booking) => {
+    if (n.kind !== 'overdue' && n.kind !== 'overdue_repeat') return undefined
+    const q = nextQueueOf(b, activeAll)
+    if (!q) return undefined
+    const { userOf } = await lookup()
+    return { start: q.start, driverName: userOf(q.driverId)?.name ?? '-', bookerName: q.bookedById !== q.driverId ? userOf(q.bookedById)?.name : undefined }
+  }
 
   const adapter: OverdueAdapter = {
     listBookings: async () => active,
@@ -128,6 +175,7 @@ export async function runOnce(now = Date.now()) {
         carLabel: carLabel(car),
         driverName: driver?.name ?? booker?.name ?? '',
         overdueDriverName: related ? userOf(related.driverId)?.name : undefined,
+        nextQueue: await nextQueueInfo(n, b),
         parkingSpot: car?.parkingSpot,
         keyLocation: car?.keyLocation,
         noShowMinutes,

@@ -23,7 +23,7 @@ function whenLabel(b: Booking, now = Date.now()): string {
 }
 
 /** การ์ดรายการถัดไป (ชื่อคอมโพเนนต์เดิม) — กระชับ, ข้อมูลสำคัญอยู่บนสุด, ปุ่มหลักอยู่ในระยะนิ้วโป้ง */
-export function BoardingPass({ booking, car, driver, currentUserId }: { booking: Booking; car: Car; driver?: User; currentUserId: string }) {
+export function BoardingPass({ booking, car, driver, booker, currentUserId }: { booking: Booking; car: Car; driver?: User; booker?: User; currentUserId: string }) {
   const inProgress = isInUse(booking)
   const forSomeoneElse = booking.driverId !== currentUserId
 
@@ -38,7 +38,7 @@ export function BoardingPass({ booking, car, driver, currentUserId }: { booking:
           <h2 className="mt-2 truncate text-[19px] leading-tight font-semibold">{carName(car)}</h2>
           <p className="mt-0.5 text-[13px] text-white/65">
             <span className="num font-medium text-white">{car.plate}</span>
-            {forSomeoneElse ? ` · ผู้ขับ ${driver?.name ?? '-'}` : ` · ${booking.purpose}`}
+            {forSomeoneElse ? ` · ผู้ขับ ${driver?.name ?? '-'}` : booking.bookedById !== currentUserId ? ` · ${booker?.name ?? '-'} จองให้คุณ` : ` · ${booking.purpose}`}
           </p>
         </div>
         <CarImage car={car} className="h-[72px] w-[104px] shrink-0 rounded-2xl" iconClassName="size-7 text-white/40" />

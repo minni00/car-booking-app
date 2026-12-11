@@ -190,10 +190,10 @@ export function PhotoSlots({ value, onChange, labels, required }: { value: Attac
               </label>
               {a && (
                 <>
-                  <AttachmentViewer attachment={a} title={`ดูรูป ${label}`} className="absolute top-1.5 left-1.5 z-10 grid size-8 place-items-center rounded-full bg-white/90 text-brand shadow">
+                  <AttachmentViewer attachment={a} title={`ดูรูป ${label}`} className="absolute top-1.5 left-1.5 z-10 grid size-8 place-items-center rounded-full bg-white/90 after:absolute after:-inset-1.5 after:content-[''] text-brand shadow">
                     <Eye className="size-4" />
                   </AttachmentViewer>
-                  <button type="button" onClick={() => onChange(value.filter((_, j) => j !== i))} className="absolute top-1.5 right-1.5 grid size-8 place-items-center rounded-full bg-white/90 text-red-600 shadow" aria-label="ลบรูป">
+                  <button type="button" onClick={() => onChange(value.filter((_, j) => j !== i))} className="absolute top-1.5 right-1.5 grid size-8 place-items-center rounded-full bg-white/90 after:absolute after:-inset-1.5 after:content-[''] text-red-600 shadow" aria-label="ลบรูป">
                     <Trash2 className="size-4" />
                   </button>
                 </>
@@ -273,7 +273,8 @@ export function PhotoInput({ value, onChange, label, placeholder, optional, icon
           id={id}
           type="file"
           accept="image/*"
-          capture="environment"
+          // ใบเสร็จ / ใบสั่ง (document): ให้เลือกรูปที่ถ่ายไว้แล้วได้ · เลขไมล์: บังคับถ่ายสด
+          {...(purpose === 'document' ? {} : { capture: 'environment' as const })}
           className="sr-only"
           onChange={(e) => {
             void upload(e.target.files?.[0], onChange)

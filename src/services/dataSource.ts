@@ -185,11 +185,28 @@ function migrate(db: Seed): boolean {
 
 function createLocalDataSource(): DataSource {
   let cache: Seed | null = null
+  /** ข้อมูลที่แท็บนี้อ่าน/เขียนล่าสุด — ใช้ตรวจว่าแท็บอื่นบันทึกไปแล้วหรือยัง */
+  let lastRaw: string | null = null
+
+  // หลายแท็บ/หน้าต่าง (หรือ PWA + เบราว์เซอร์) ใช้ข้อมูลชุดเดียวกัน:
+  // แท็บอื่นบันทึก → ทิ้งข้อมูลในหน่วยความจำ แล้วให้ทุกหน้าโหลดใหม่ (ไม่แสดงหรือเขียนทับด้วยข้อมูลชุดเก่า)
+  if (typeof window !== 'undefined') {
+    window.addEventListener('storage', (e) => {
+      if (e.key !== STORAGE_KEY && e.key !== null) return
+      cache = null
+      emitChange('*')
+    })
+  }
+  /** ก่อนเขียน: แท็บอื่นบันทึกไปแล้วแต่ event ยังมาไม่ถึง → อ่านใหม่ก่อน */
+  const refreshIfStale = () => {
+    if (cache && localStorage.getItem(STORAGE_KEY) !== lastRaw) cache = null
+  }
 
   const load = (): Seed => {
     if (cache) return cache
     try {
       const raw = localStorage.getItem(STORAGE_KEY)
+      lastRaw = raw
       if (raw) cache = JSON.parse(raw) as Seed
     } catch {
       cache = null
@@ -206,7 +223,9 @@ function createLocalDataSource(): DataSource {
 
   const persist = () => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(cache))
+      const raw = JSON.stringify(cache)
+      localStorage.setItem(STORAGE_KEY, raw)
+      lastRaw = raw
     } catch (err) {
       // ย้อนข้อมูลในหน่วยความจำกลับเป็นค่าที่บันทึกล่าสุด เพื่อไม่ให้หน้าจอแสดงข้อมูลที่ไม่ได้ถูกบันทึกจริง
       cache = null
@@ -234,6 +253,7 @@ function createLocalDataSource(): DataSource {
     },
     async create(c, item) {
       await tick()
+      refreshIfStale()
       table(c).push(clone(item))
       persist()
       emitChange(c)
@@ -241,6 +261,7 @@ function createLocalDataSource(): DataSource {
     },
     async update(c, id, patch) {
       await tick()
+      refreshIfStale()
       const rows = table(c)
       const idx = rows.findIndex((r) => r.id === id)
       if (idx < 0) throw new Error(`ไม่พบข้อมูล ${c}/${id}`)
@@ -257,6 +278,7 @@ function createLocalDataSource(): DataSource {
     },
     async remove(c, id) {
       await tick()
+      refreshIfStale()
       const rows = table(c)
       const idx = rows.findIndex((r) => r.id === id)
       if (idx >= 0) rows.splice(idx, 1)

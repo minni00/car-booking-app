@@ -15,6 +15,7 @@ import { userService } from '../../services/userService'
 import type { Booking, Car, Ticket, User } from '../../types'
 import { useBranchScope } from './branchScope'
 import { DeleteButton, ExportButton, ExportPreviewModal, MobileActions, MobileCard, Table, Td } from './shared'
+import { LoadFailed } from '../../components/LoadErrorBar'
 
 const OTHER = 'อื่น ๆ'
 
@@ -49,7 +50,7 @@ export function TicketsTab() {
   // ตัวกรอง: ค้นหา + สถานะ (ไม่พบผู้ขับ = ยังจับคู่ไม่ได้)
   const [q, setQ] = useState('')
   const [filter, setFilter] = useState<Ticket['status'] | 'unmatched' | 'disputed' | 'all'>('all')
-  const { data, loading } = useQuery(async () => {
+  const { data, loading, error: loadError } = useQuery(async () => {
     // โหลดเฉพาะรายการที่ใบสั่งจับคู่ไว้ — ไม่โหลดประวัติการจองทั้งหมด
     const [tickets, cars, users] = await Promise.all([ticketService.list(), carService.listAll(), userService.list()])
     const ids = [...new Set(tickets.map((t) => t.matchedBookingId).filter((id): id is string => !!id))]
@@ -57,7 +58,7 @@ export function TicketsTab() {
     return { tickets, cars, users, bookings }
   })
 
-  if (loading || !data) return <Loading />
+  if (!data) return loadError && !loading ? <LoadFailed message={loadError} /> : <Loading />
   const { users } = data
   const cars = scopeCars(data.cars)
   const tickets = scopeByCar(data.tickets, cars)
@@ -327,7 +328,7 @@ function TicketFormModal({ ticket, cars, users, bookings, onClose }: { ticket: T
     setError(null)
     try {
       const input = { ...form, amount, violation: form.violation.trim(), location: form.location.trim(), note: form.note?.trim() || undefined }
-      if (ticket) await ticketService.update(ticket.id, input)
+      if (ticket) await ticketService.update(ticket.id, input, ticket)
       else await ticketService.create(input)
       toast(ticket ? 'บันทึกใบสั่งแล้ว' : 'เพิ่มใบสั่งแล้ว')
       onClose()

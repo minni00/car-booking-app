@@ -19,7 +19,7 @@ import { branchService } from '../services/branchService'
 import { carName, carService, carSpot, gearLabel } from '../services/carService'
 import { settingsService } from '../services/settingsService'
 import { userService } from '../services/userService'
-import type { Destination, GeoPoint } from '../types'
+import type { Booking, Destination, GeoPoint } from '../types'
 
 /** ใบขับขี่ของผู้ขับหมดอายุ หรือจะหมดก่อนวันใช้รถ → แจ้งเตือน (ยังจองได้ — ไม่บังคับ) */
 function LicenseNotice({ driver, self, until }: { driver?: { licenseExpiry?: string; name: string }; self: boolean; until: Date | null }) {
@@ -66,6 +66,7 @@ export function BookingPage({ carId }: { carId: string }) {
   /** ยังไม่คืนรถคันเดิม → ปุ่มไปหน้าคืนรถ */
   const [returnId, setReturnId] = useState<string | null>(null)
   const initialized = useRef<string | null>(null)
+  const [editBase, setEditBase] = useState<Booking | null>(null)
 
   const { data, loading, error: loadError } = useQuery(async () => {
     const [car, cars, settings, users, editing, branches, again, recent] = await Promise.all([
@@ -91,6 +92,8 @@ export function BookingPage({ carId }: { carId: string }) {
     const b = data?.editing
     if (!b || initialized.current === b.id) return
     initialized.current = b.id
+    // เก็บข้อมูลตอนเปิดแก้ไขไว้เทียบตอนบันทึก — มีคนแก้/เปลี่ยนรถระหว่างนี้ จะไม่เขียนทับ (bookingService.update)
+    setEditBase(b)
     setDateKey(toDateKey(b.start))
     setStart(fmtTime(b.start))
     setEnd(fmtTime(b.end))
@@ -245,13 +248,14 @@ export function BookingPage({ carId }: { carId: string }) {
       purpose,
       passengers,
       // เวลารับรถที่เลยมาแล้วระหว่างกรอกฟอร์ม → ยึดเวลาปัจจุบัน
-      start: new Date(Math.max(selStart.getTime(), Math.min(Date.now(), selEnd.getTime() - 60_000))).toISOString(),
-      end: selEnd.toISOString(),
+      // แก้ไขโดยไม่เปลี่ยนเวลา → คงเวลาเดิมไว้ (ไม่เลื่อนเวลารับรถตามนาฬิกา)
+      start: sameTime && base ? base.start : new Date(Math.max(selStart.getTime(), Math.min(Date.now(), selEnd.getTime() - 60_000))).toISOString(),
+      end: sameTime && base ? base.end : selEnd.toISOString(),
       destination: destText.trim() ? (destination?.label === destText.trim() ? destination : { label: destText.trim() }) : null,
       pickupPin: pickupOn ? pickupPin : null,
     }
     try {
-      if (editing) await bookingService.update(editing.id, input, user.id)
+      if (editing) await bookingService.update(editing.id, input, user.id, editBase ?? editing)
       else await bookingService.create(input)
       toast(editing ? 'บันทึกการแก้ไขแล้ว' : 'จองสำเร็จ')
       // ไม่มีหน้ายืนยันแยก — รายการใหม่แสดงในคิวจองทันที
@@ -267,6 +271,28 @@ export function BookingPage({ carId }: { carId: string }) {
   const days = Array.from({ length: 7 }, (_, i) => toDateKey(addDays(new Date(), i)))
 
   const ready = canReview && !(forOther && driverId === user.id) && !clash
+  // โหมดแก้ไข: เทียบกับข้อมูลตอนเปิดแก้ไข — แสดงเฉพาะสิ่งที่เปลี่ยน (เดิม → ใหม่) · ไม่ได้แก้อะไร = บันทึกไม่ได้
+  const base = editing ? editBase : null
+  const sameTime = !!base && !!selStart && !!selEnd && toDateKey(base.start) === dateKey && fmtTime(base.start) === start && fmtTime(base.end) === end
+  const driverChanged = !!base && base.driverId !== (forOther ? driverId : user.id)
+  const changes: { label: string; from: string; to: string }[] = []
+  if (base && selStart && selEnd) {
+    const nameOf = (id: string) => users.find((u) => u.id === id)?.name ?? '—'
+    const plateOf = (id: string) => cars.find((c) => c.id === id)?.plate ?? '—'
+    const pinKey = (g?: GeoPoint | null) => (g ? `${g.lat.toFixed(5)},${g.lng.toFixed(5)}` : '')
+    // วันเดิม → แสดงเฉพาะเวลา ไม่ซ้ำวันที่สองฝั่ง
+    const sameDay = toDateKey(base.start) === dateKey
+    if (!sameTime) changes.push({ label: 'เวลา', from: sameDay ? `${fmtTime(base.start)}–${fmtTime(base.end)} น.` : fmtRange(base.start, base.end), to: sameDay ? `${start}–${end} น.` : fmtRange(selStart, selEnd) })
+    if (base.carId !== car.id) changes.push({ label: 'รถ', from: plateOf(base.carId), to: car.plate })
+    if (driverChanged) changes.push({ label: 'ผู้ขับขี่', from: nameOf(base.driverId), to: driver?.name ?? '—' })
+    if (base.purpose.trim() !== purpose.trim()) changes.push({ label: 'วัตถุประสงค์', from: base.purpose.trim(), to: purpose.trim() })
+    if (base.passengers !== passengers) changes.push({ label: 'ผู้โดยสาร', from: `${base.passengers} คน`, to: `${passengers} คน` })
+    if ((base.destination?.label ?? '').trim() !== destText.trim()) changes.push({ label: 'ปลายทาง', from: base.destination?.label?.trim() || 'ไม่ระบุ', to: destText.trim() || 'ไม่ระบุ' })
+    if (pinKey(base.pickupPin) !== pinKey(pickupOn ? pickupPin : null)) changes.push({ label: 'จุดรับ', from: base.pickupPin ? 'ปักหมุดไว้' : 'ไม่ระบุ', to: pickupOn && pickupPin ? 'ปักหมุดใหม่' : 'ไม่ระบุ' })
+  }
+  const unchanged = !!base && ready && changes.length === 0
+  // จองใหม่ / เปลี่ยนผู้ขับ ต้องยอมรับกติกา · ผู้ขับคนเดิมยอมรับไว้แล้วตอนจอง
+  const needRules = !editing || driverChanged
   const openReview = () => {
     setAccepted(false)
     setError(null)
@@ -325,6 +351,17 @@ export function BookingPage({ carId }: { carId: string }) {
             </div>
           </Card>
 
+          {/* รถปิดซ่อม/ปิดจอง (เช่น มาจากกล่อง "รถต้องเข้าซ่อม") — บอกเหตุที่บันทึกไม่ได้ + ทางไปต่อ */}
+          {car.status !== 'available' && (
+            <div role="alert" className="flex flex-wrap items-center gap-x-4 gap-y-2.5 rounded-2xl border border-red-200 bg-red-50 px-4 py-3">
+              <p className="min-w-0 flex-1 text-sm leading-snug text-red-800">
+                <span className="font-semibold">รถคันนี้ยังไม่เปิดให้จอง</span>
+                <span className="block text-[13px] text-red-800/75">เลือกรถคันอื่น วัน เวลา และรายละเอียดที่กรอกไว้จะยังอยู่</span>
+              </p>
+              <Button size="sm" onClick={() => { setPickerBranch(null); setCarPickerOpen(true) }}>เลือกรถคันอื่น</Button>
+            </div>
+          )}
+
           <Card className="scroll-mt-6">
             <span id="availability" className="block scroll-mt-6" />
             <CardHeader icon={CalendarDays} title="ตารางว่างรายชั่วโมง" subtitle="แตะเวลาเริ่ม แล้วแตะเวลาสิ้นสุด" />
@@ -368,12 +405,25 @@ export function BookingPage({ carId }: { carId: string }) {
                 <div className="mt-5 border-t border-line pt-4">
                   <p className="mb-2 text-sm font-medium">คิวที่มีคนจองแล้ว · {fmtDateShort(parseDateKey(dateKey))}</p>
                   <ul className="space-y-1.5 text-sm">
-                    {busy.map((b) => (
-                      <li key={b.bookingId} className="flex items-center justify-between gap-3 rounded-lg bg-red-50 px-3 py-2 ring-1 ring-red-100 ring-inset">
-                        <span className="flex shrink-0 items-center gap-2 font-medium whitespace-nowrap text-red-700"><span className="size-1.5 shrink-0 rounded-full bg-red-500" />{fmtTime(b.start)}–{fmtTime(b.end)}</span>
-                        <span className="min-w-0 text-right leading-snug break-words text-red-700/75">{users.find((u) => u.id === b.driverId)?.name ?? 'พนักงาน'}</span>
-                      </li>
-                    ))}
+                    {busy.map((b) => {
+                      // เวลาตามที่จอง (ไม่ใช่ช่วงที่ระบบกันเพิ่มตอนเกินเวลา) · ผู้ขับ + ผู้จองถ้าจองแทน · คิวของตัวเองแสดง "คุณ"
+                      const nameOf = (id: string) => (id === user.id ? 'คุณ' : (users.find((u) => u.id === id)?.name ?? 'พนักงาน'))
+                      const mine = b.driverId === user.id || b.bookedById === user.id
+                      const late = b.status === 'overdue' ? Math.max(1, Math.floor((Date.now() - b.plannedEnd) / 60_000)) : 0
+                      return (
+                        <li key={b.bookingId} className={cn('flex items-start justify-between gap-3 rounded-lg px-3 py-2 ring-1 ring-inset', mine ? 'bg-brand/[0.06] ring-brand/15' : 'bg-red-50 ring-red-100')}>
+                          <span className="shrink-0">
+                            <span className={cn('flex items-center gap-2 font-medium whitespace-nowrap', mine ? 'text-brand' : 'text-red-700')}><span className={cn('size-1.5 shrink-0 rounded-full', mine ? 'bg-brand' : 'bg-red-500')} />{fmtTime(b.start)}–{fmtTime(b.plannedEnd)}</span>
+                            {late > 0 && <span className="mt-0.5 block pl-3.5 text-[12px] font-medium text-red-700">ยังไม่คืนรถ · เกิน {late >= 60 ? `${Math.floor(late / 60)} ชม. ${late % 60} นาที` : `${late} นาที`}</span>}
+                            {b.status === 'in_progress' && <span className="mt-0.5 block pl-3.5 text-[12px] text-red-700/75">กำลังใช้รถ</span>}
+                          </span>
+                          <span className={cn('min-w-0 text-right leading-snug break-words', mine ? 'text-brand' : 'text-red-700/75')}>
+                            <span className={cn(mine && 'font-medium')}>{nameOf(b.driverId)}</span>
+                            {b.bookedById !== b.driverId && <span className="block text-[12px] opacity-80">จองโดย {nameOf(b.bookedById)}</span>}
+                          </span>
+                        </li>
+                      )
+                    })}
                   </ul>
                 </div>
               )}
@@ -449,10 +499,11 @@ export function BookingPage({ carId }: { carId: string }) {
 
               {/* จอเล็กใช้ปุ่มในแถบด้านล่างแทน — ไม่แสดงปุ่มซ้ำ */}
               <div className="hidden space-y-4 lg:block">
-                <Button block size="lg" disabled={!ready} onClick={openReview}>
-                  ตรวจสอบและยืนยันการจอง
+                <Button block size="lg" disabled={!ready || unchanged} onClick={openReview}>
+                  {editing ? 'ตรวจสอบการแก้ไข' : 'ตรวจสอบและยืนยันการจอง'}
                 </Button>
                 {!selStart && <p className="text-center text-xs text-muted">เลือกช่วงเวลาจากตารางว่างหรือช่องเวลาด้านบน</p>}
+                {unchanged && <p className="text-center text-xs text-muted">ยังไม่ได้แก้ไขข้อมูล</p>}
               </div>
             </div>
           </Card>
@@ -463,19 +514,21 @@ export function BookingPage({ carId }: { carId: string }) {
       <div className="fixed inset-x-0 z-30 border-t border-line bg-white/95 px-4 py-3 backdrop-blur web:bottom-0 app:bottom-[calc(4rem+env(safe-area-inset-bottom))] lg:hidden">
         <div className="flex items-center gap-3">
           <div className="min-w-0 flex-1">
-            <p className="text-xs text-muted">{fmtDateShort(parseDateKey(dateKey))}</p>
+            <p className="text-xs text-muted">{fmtDateShort(parseDateKey(dateKey))}{unchanged && ' · ยังไม่ได้แก้ไขข้อมูล'}</p>
             <p className={cn('truncate font-semibold', conflict || isPast || invalidRange || clash ? 'text-red-600' : '')}>
               {selStart && selEnd ? `${start}–${end} น.` : 'ยังไม่ได้เลือกเวลา'}
               {conflict ? ' · ชนคิว' : clash ? CLASH_SHORT[clash.kind] : ''}
             </p>
           </div>
           <Button
+            disabled={unchanged}
             onClick={() => {
-              if (ready) openReview()
+              if (car.status !== 'available') { setPickerBranch(null); setCarPickerOpen(true) }
+              else if (ready) openReview()
               else document.getElementById(selStart ? 'booking-form' : 'availability')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
             }}
           >
-            {ready ? 'ยืนยันการจอง' : selStart ? 'กรอกรายละเอียด' : 'เลือกเวลา'}
+            {car.status !== 'available' ? 'เลือกรถคันอื่น' : ready ? (editing ? 'บันทึกการแก้ไข' : 'ยืนยันการจอง') : selStart ? 'กรอกรายละเอียด' : 'เลือกเวลา'}
           </Button>
         </div>
       </div>
@@ -513,11 +566,11 @@ export function BookingPage({ carId }: { carId: string }) {
       <Modal
         open={reviewOpen}
         onClose={() => setReviewOpen(false)}
-        title="ยืนยันการจอง"
+        title={editing ? 'ยืนยันการแก้ไข' : 'ยืนยันการจอง'}
         footer={
           <>
             <Button variant="secondary" onClick={() => setReviewOpen(false)}>แก้ไข</Button>
-            <Button onClick={() => void submit()} loading={submitting} disabled={!accepted} icon={Check}>
+            <Button onClick={() => void submit()} loading={submitting} disabled={(needRules && !accepted) || (!!editing && !changes.length)} icon={Check}>
               {editing ? 'บันทึกการแก้ไข' : 'ยืนยันการจอง'}
             </Button>
           </>
@@ -525,6 +578,36 @@ export function BookingPage({ carId }: { carId: string }) {
       >
         {selStart && selEnd && (
           <div className="space-y-5">
+            {editing ? (
+              <>
+                <div>
+                  <p className="mb-2 text-sm font-semibold">สิ่งที่เปลี่ยน</p>
+                  <dl className="divide-y divide-line rounded-2xl border border-line">
+                    {changes.map((c) => (
+                      <div key={c.label} className="grid grid-cols-[6.5rem_1fr] gap-3 px-4 py-3 text-sm">
+                        <dt className="text-muted">{c.label}</dt>
+                        <dd className="min-w-0 break-words">
+                          <span className="num inline-block max-w-full text-muted line-through decoration-muted/60">{c.from}</span>
+                          <span aria-hidden className="mx-1.5 text-muted">→</span>
+                          <span className="sr-only">เปลี่ยนเป็น</span>
+                          <span className="num inline-block max-w-full font-semibold">{c.to}</span>
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                </div>
+                <div className="flex items-start gap-3 rounded-xl bg-paper px-4 py-3 text-sm">
+                  <span className="shrink-0 text-muted">หลังแก้ไข</span>
+                  <span className="min-w-0 flex-1 leading-snug">
+                    <span className="num block font-medium">{fmtRange(selStart, selEnd)}</span>
+                    <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted">
+                      <Plate plate={car.plate} size="sm" />
+                      {carName(car)}
+                    </span>
+                  </span>
+                </div>
+              </>
+            ) : (
             <div className="rounded-2xl bg-paper p-4">
               <div className="flex items-center justify-between gap-3">
                 <p className="font-semibold">{carName(car)}</p>
@@ -540,14 +623,20 @@ export function BookingPage({ carId }: { carId: string }) {
                 <SummaryRow label="จุดจอด / กุญแจ" value={carSpot(car) || 'ยังไม่ระบุจุดจอด'} />
               </dl>
             </div>
-            <div>
-              <p className="mb-3 font-semibold">กติกาการใช้รถ</p>
-              <BookingRules settings={cfg} />
-            </div>
-            <label className="flex items-start gap-3 rounded-xl border border-line p-3">
-              <input type="checkbox" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} className="mt-0.5 size-5 accent-[#141413]" />
-              <span className="text-sm">ฉันได้อ่านและยอมรับกติกาการใช้รถ รวมถึงความรับผิดชอบใบสั่งที่เกิดขึ้นระหว่างใช้รถ</span>
-            </label>
+            )}
+            {needRules && (
+              <>
+                <div>
+                  <p className="mb-3 font-semibold">กติกาการใช้รถ</p>
+                  {editing && <p className="-mt-2 mb-3 text-[13px] text-muted">เปลี่ยนผู้ขับขี่ — ผู้ขับคนใหม่ต้องรับทราบกติกา</p>}
+                  <BookingRules settings={cfg} />
+                </div>
+                <label className="flex items-start gap-3 rounded-xl border border-line p-3">
+                  <input type="checkbox" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} className="mt-0.5 size-5 accent-[#141413]" />
+                  <span className="text-sm">ฉันได้อ่านและยอมรับกติกาการใช้รถ รวมถึงความรับผิดชอบใบสั่งที่เกิดขึ้นระหว่างใช้รถ</span>
+                </label>
+              </>
+            )}
             <ErrorText>{error}</ErrorText>
             {returnId && (
               <LinkButton to={`/trip/${returnId}`} variant="secondary" size="sm" className="mt-2">
